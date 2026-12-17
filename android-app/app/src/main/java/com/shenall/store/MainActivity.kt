@@ -1,53 +1,50 @@
 package com.shenall.store
 
-import android.annotation.SuppressLint
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-import org.json.JSONObject
+import androidx.lifecycle.lifecycleScope
+import com.shenall.store.data.StoreRepository
+import com.shenall.store.model.DeveloperProfile
+import com.shenall.store.model.DownloadState
+import com.shenall.store.model.StoreApp
+import com.shenall.store.model.SyncStatus
+import com.shenall.store.model.UserSession
+import com.shenall.store.ui.ShenallStoreRoot
+import com.shenall.store.ui.ShenallTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var webView: WebView
-    private lateinit var swipeRefresh: SwipeRefreshLayout
-    private var filePathCallback: ValueCallback<Array<Uri>>? = null
-    private var lastDownloadedApk: File? = null
-    private var pendingInstallAfterPermission: File? = null
-    private val downloadExecutor = Executors.newSingleThreadExecutor()
+    private lateinit var repository: StoreRepository
+    private val snackbarHostState = SnackbarHostState()
 
-    private val fileChooserLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val uris = if (result.resultCode == RESULT_OK && result.data != null) {
-            result.data?.data?.let { arrayOf(it) }
-                ?: WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-        } else {
-            null
-        }
-        filePathCallback?.onReceiveValue(uris)
-        filePathCallback = null
-    }
+    private var apps by mutableStateOf<List<StoreApp>>(emptyList())
+    private var syncStatus by mutableStateOf(SyncStatus.CONNECTING)
+    private var isLoadingApps by mutableStateOf(false)
+    private var installedPackages by mutableStateOf<Map<String, String>>(emptyMap())
+    private var userSession by mutableStateOf<UserSession?>(null)
+    private var developerProfile by mutableStateOf<DeveloperProfile?>(null)
+    private var darkMode by mutableStateOf(false)
+    private var selectedApp by mutableStateOf<StoreApp?>(null)
+    private var downloadState by mutableStateOf(DownloadState())
+
+    private var pendingInstallAfterPermission: File? = null
 
     private val unknownSourcesLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -58,98 +55,26 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
                 launchApkInstaller(pendingFile)
             } else {
-                notifyJsProgress(0, "กรุณาอนุญาตการติดตั้งแอปจากแหล่งนี้ก่อน", "error")
+                downloadState = downloadState.copy(
+                    stage = "error",
+                    statusText = "กรุณาอนุญาตการติดตั้งแอปจากแหล่งนี้ก่อน"
+                )
             }
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        swipeRefresh = SwipeRefreshLayout(this).apply {
-            setColorSchemeColors(0xFF059669.toInt())
-        }
-
-        webView = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.databaseEnabled = true
-            settings.allowFileAccess = true
-            settings.loadsImagesAutomatically = true
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            settings.setSupportMultipleWindows(true)
-            settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.userAgentString = "${settings.userAgentString} ShenallAndroidApp/${BuildConfig.VERSION_NAME}"
-            addJavascriptInterface(ShenallBridge(), "ShenallNative")
-        }
-
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
-
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase() ?: ""
-
-                if (scheme == "myapp" && uri.host == "auth" && uri.path == "/callback") {
-                    forwardOAuthCallbackToWeb(uri)
-                    return true
-                }
-
-                if (scheme == "http" || scheme == "https") {
-                    val urlStr = uri.toString()
-                    if (urlStr.endsWith(".apk", ignoreCase = true)) {
-                        downloadAndInstallInternal(urlStr, "Shenall App")
-                        return true
-                    }
-                    return false
-                }
-
-                return try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    true
-                } catch (_: Exception) {
-                    true
-                }
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                swipeRefresh.isRefreshing = false
-            }
-        }
-
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onShowFileChooser(
-                webView: WebView?,
-                filePathCallback: ValueCallback<Array<Uri>>?,
-                fileChooserParams: FileChooserParams?
-            ): Boolean {
-                this@MainActivity.filePathCallback?.onReceiveValue(null)
-                this@MainActivity.filePathCallback = filePathCallback
-                return try {
-                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                    }
-                    fileChooserLauncher.launch(intent)
-                    true
-                } catch (_: Exception) {
-                    this@MainActivity.filePathCallback = null
-                    false
-                }
-            }
-        }
-
-        swipeRefresh.addView(webView)
-        swipeRefresh.setOnRefreshListener { webView.reload() }
-        setContentView(swipeRefresh)
+        repository = StoreRepository(this)
+        darkMode = repository.isDarkMode()
+        userSession = repository.loadUserSession()
+        installedPackages = repository.getInstalledPackagesMap()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
+                if (selectedApp != null) {
+                    selectedApp = null
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -157,8 +82,71 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        webView.loadUrl(BuildConfig.STORE_URL)
+        setContent {
+            ShenallTheme(darkTheme = darkMode) {
+                ShenallStoreRoot(
+                    repository = repository,
+                    apps = apps,
+                    syncStatus = syncStatus,
+                    isLoadingApps = isLoadingApps,
+                    installedPackages = installedPackages,
+                    userSession = userSession,
+                    developerProfile = developerProfile,
+                    darkMode = darkMode,
+                    downloadState = downloadState,
+                    selectedApp = selectedApp,
+                    onSelectApp = { selectedApp = it },
+                    onToggleDarkMode = { enabled ->
+                        darkMode = enabled
+                        repository.setDarkMode(enabled)
+                    },
+                    onRefreshCatalog = { refreshAllData() },
+                    onStartInstall = { app, arch -> startNativeDownload(app, arch) },
+                    onTriggerApkIntent = { file -> installApkWithPermissionCheck(file) },
+                    onDismissDownload = { downloadState = DownloadState() },
+                    onLaunchApp = { pkg ->
+                        if (!repository.launchInstalledApp(pkg)) {
+                            lifecycleScope.launch {
+                                snackbarHostState.showSnackbar("ไม่สามารถเปิดแพ็กเกจ $pkg ได้")
+                            }
+                        }
+                    },
+                    onStartVeloIdLogin = { launchVeloIdLogin() },
+                    onGuestLogin = {
+                        val guest = UserSession(
+                            email = "guest@shenall.store",
+                            name = "ผู้เยี่ยมชม",
+                            provider = "guest"
+                        )
+                        repository.saveUserSession(guest)
+                        userSession = guest
+                        developerProfile = null
+                    },
+                    onLogout = {
+                        repository.saveUserSession(null)
+                        userSession = null
+                        developerProfile = null
+                    },
+                    onUpdateCustomServer = { rawUrl ->
+                        repository.setCustomBaseUrl(rawUrl)
+                        refreshAllData()
+                    },
+                    onSaveDevCookie = { cookie ->
+                        repository.setAiStudioCookie(cookie)
+                        refreshAllData()
+                    },
+                    snackbarHostState = snackbarHostState
+                )
+            }
+        }
+
+        refreshAllData()
         handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        installedPackages = repository.getInstalledPackagesMap()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -166,90 +154,64 @@ class MainActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
     }
 
-    private fun handleIncomingIntent(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme == "myapp" && data.host == "auth" && data.path == "/callback") {
-            forwardOAuthCallbackToWeb(data)
-        }
-    }
-
-    private fun forwardOAuthCallbackToWeb(uri: Uri) {
-        val code = JSONObject.quote(uri.getQueryParameter("code") ?: "")
-        val state = JSONObject.quote(uri.getQueryParameter("state") ?: "")
-        val error = JSONObject.quote(uri.getQueryParameter("error") ?: "")
-        webView.post {
-            webView.evaluateJavascript(
-                "window.VeloIDAuth && window.VeloIDAuth.handleNativeCallback && window.VeloIDAuth.handleNativeCallback($code, $state, $error);",
-                null
-            )
-        }
-    }
-
-    private fun notifyJsProgress(percent: Int, statusText: String, stage: String) {
-        val msgQuoted = JSONObject.quote(statusText)
-        val stageQuoted = JSONObject.quote(stage)
-        runOnUiThread {
-            webView.evaluateJavascript(
-                "window.onShenallNativeProgress && window.onShenallNativeProgress($percent, $msgQuoted, $stageQuoted);",
-                null
-            )
-        }
-    }
-
-    private fun resolveDownloadUrl(rawUrl: String): String {
-        if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) return rawUrl
-        val base = Uri.parse(BuildConfig.STORE_URL)
-        val path = if (rawUrl.startsWith("/")) rawUrl else "/$rawUrl"
-        return "${base.scheme}://${base.authority}$path"
-    }
-
-    private fun downloadAndInstallInternal(rawUrl: String, appTitle: String) {
-        val resolvedUrl = resolveDownloadUrl(rawUrl)
-        downloadExecutor.execute {
-            try {
-                notifyJsProgress(5, "กำลังเชื่อมต่อเซิร์ฟเวอร์...", "downloading")
-                val apkDir = File(cacheDir, "apks").apply { mkdirs() }
-                val safeName = appTitle.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "shenall_app" }
-                val outFile = File(apkDir, "${safeName}_${System.currentTimeMillis()}.apk")
-
-                val conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 15000
-                    readTimeout = 30000
+    private fun refreshAllData() {
+        if (isLoadingApps) return
+        isLoadingApps = true
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { repository.fetchStoreApps() }
+            apps = result.apps
+            syncStatus = result.syncStatus
+            installedPackages = withContext(Dispatchers.IO) { repository.getInstalledPackagesMap() }
+            val currentUser = userSession
+            if (currentUser != null && currentUser.provider != "guest") {
+                developerProfile = withContext(Dispatchers.IO) {
+                    repository.fetchDeveloperProfile(currentUser.email)
                 }
-                conn.connect()
+            }
+            isLoadingApps = false
+        }
+    }
 
-                if (conn.responseCode !in 200..299) {
-                    notifyJsProgress(0, "ดาวน์โหลดไม่สำเร็จ (HTTP ${conn.responseCode})", "error")
-                    return@execute
-                }
+    private fun startNativeDownload(app: StoreApp, arch: String) {
+        val url = app.primaryDownloadUrl(arch)
+        if (url.isBlank() || url.startsWith("#")) {
+            lifecycleScope.launch {
+                snackbarHostState.showSnackbar("แอป ${app.name} ยังไม่มีไฟล์ APK ให้ดาวน์โหลด")
+            }
+            return
+        }
 
-                val totalBytes = conn.contentLengthLong.coerceAtLeast(1L)
-                var downloaded = 0L
-                var lastPct = 5
+        downloadState = DownloadState(
+            app = app,
+            percent = 5,
+            statusText = "กำลังเชื่อมต่อ...",
+            stage = "downloading",
+            apkFile = null
+        )
 
-                conn.inputStream.use { input ->
-                    FileOutputStream(outFile).use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            output.write(buf, 0, read)
-                            downloaded += read
-                            val pct = ((downloaded * 90) / totalBytes).toInt().coerceIn(8, 95)
-                            if (pct >= lastPct + 3) {
-                                lastPct = pct
-                                notifyJsProgress(pct, "กำลังดาวน์โหลด APK ($pct%)", "downloading")
-                            }
-                        }
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repository.trackDownload(app.id)
+                repository.downloadApk(url, app.name) { pct, msg ->
+                    runOnUiThread {
+                        downloadState = downloadState.copy(percent = pct, statusText = msg)
                     }
                 }
+            }
 
-                lastDownloadedApk = outFile
-                notifyJsProgress(100, "ดาวน์โหลดเสร็จสิ้น พร้อมติดตั้ง!", "ready")
-                runOnUiThread { installApkWithPermissionCheck(outFile) }
-            } catch (e: Exception) {
-                notifyJsProgress(0, "เกิดข้อผิดพลาด: ${e.message ?: "ดาวน์โหลดไม่สำเร็จ"}", "error")
+            result.onSuccess { file ->
+                downloadState = downloadState.copy(
+                    percent = 100,
+                    statusText = "ดาวน์โหลดเสร็จสิ้น พร้อมติดตั้ง!",
+                    stage = "ready",
+                    apkFile = file
+                )
+                installApkWithPermissionCheck(file)
+            }.onFailure { err ->
+                downloadState = downloadState.copy(
+                    stage = "error",
+                    statusText = err.message ?: "ดาวน์โหลดไฟล์ไม่สำเร็จ"
+                )
             }
         }
     }
@@ -280,63 +242,37 @@ class MainActivity : AppCompatActivity() {
         startActivity(installIntent)
     }
 
-    inner class ShenallBridge {
-        @JavascriptInterface
-        fun isAndroidApp(): Boolean = true
-
-        @JavascriptInterface
-        fun getAppVersion(): String = BuildConfig.VERSION_NAME
-
-        @JavascriptInterface
-        fun downloadAndInstallApk(url: String, appTitle: String, packageName: String) {
-            if (url.isBlank() || url.startsWith("#")) {
-                notifyJsProgress(0, "ไม่พบลิงก์ไฟล์ APK สำหรับติดตั้ง", "error")
-                return
-            }
-            downloadAndInstallInternal(url, appTitle.ifBlank { packageName })
-        }
-
-        @JavascriptInterface
-        fun openDownloadedApk(): Boolean {
-            val file = lastDownloadedApk ?: return false
-            if (!file.exists()) return false
-            runOnUiThread { installApkWithPermissionCheck(file) }
-            return true
-        }
-
-        @JavascriptInterface
-        fun getInstalledPackagesJson(): String {
-            val map = JSONObject()
+    private fun launchVeloIdLogin() {
+        lifecycleScope.launch {
+            val authUrl = withContext(Dispatchers.IO) { repository.buildVeloIdAuthorizeUrl() }
             try {
-                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    PackageManager.PackageInfoFlags.of(0)
-                } else {
-                    null
-                }
-                val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && flags != null) {
-                    packageManager.getInstalledPackages(flags)
-                } else {
-                    @Suppress("DEPRECATION")
-                    packageManager.getInstalledPackages(0)
-                }
-                for (info in packages) {
-                    map.put(info.packageName, info.versionName ?: "1.0.0")
-                }
+                CustomTabsIntent.Builder().build().launchUrl(this@MainActivity, Uri.parse(authUrl))
             } catch (_: Exception) {
-                // Return empty map if restricted
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)))
             }
-            return map.toString()
         }
+    }
 
-        @JavascriptInterface
-        fun launchApp(targetPackage: String): Boolean {
-            return try {
-                val intent = packageManager.getLaunchIntentForPackage(targetPackage) ?: return false
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(intent)
-                true
-            } catch (_: Exception) {
-                false
+    private fun handleIncomingIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "myapp" && data.host == "auth" && data.path == "/callback") {
+            val code = data.getQueryParameter("code") ?: ""
+            val state = data.getQueryParameter("state") ?: ""
+            val error = data.getQueryParameter("error") ?: ""
+
+            lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    repository.completeVeloIdCallback(code, state, error)
+                }
+                res.onSuccess { user ->
+                    userSession = user
+                    developerProfile = withContext(Dispatchers.IO) {
+                        repository.fetchDeveloperProfile(user.email)
+                    }
+                    snackbarHostState.showSnackbar("ยินดีต้อนรับ ${user.name}")
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "เข้าสู่ระบบ VeloID ไม่สำเร็จ")
+                }
             }
         }
     }

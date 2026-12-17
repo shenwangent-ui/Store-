@@ -1411,6 +1411,16 @@ const seedApps: StoreApp[] = [
 const appsStore: StoreApp[] = [...seedApps];
 const developersStore = new Map<string, DeveloperProfile>();
 const usersStore = new Map<string, UserProfile>();
+interface AppReviewItem {
+  id: string;
+  appId: string;
+  appName: string;
+  rating: number;
+  author: string;
+  text: string;
+  createdAt: string;
+}
+const reviewsStore: AppReviewItem[] = [];
 
 async function startServer() {
   const app = express();
@@ -2803,6 +2813,29 @@ async function startServer() {
     }
   });
 
+  app.get('/api/apps/:id/reviews', async (req: Request, res: Response) => {
+    const { id } = req.params;
+    try {
+      const allApps = await getAllAppsList();
+      const target = allApps.find((a) => a.id === id || a.name === id || a.package === id);
+      const targetId = target ? target.id : id;
+      if (db) {
+        const snap = await db.collection('reviews').where('appId', '==', targetId).get();
+        const reviews: Array<Record<string, unknown>> = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }))
+          .sort((a: Record<string, unknown>, b: Record<string, unknown>) =>
+            String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+          );
+        res.json({ success: true, reviews });
+        return;
+      }
+      const reviews = reviewsStore.filter((r) => r.appId === targetId);
+      res.json({ success: true, reviews });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to load reviews', details: (err as Error).message });
+    }
+  });
+
   app.post('/api/apps/:id/reviews', async (req: Request, res: Response) => {
     const { id } = req.params;
     const { rating, author, text } = req.body as { rating?: number; author?: string; text?: string };
@@ -2818,16 +2851,20 @@ async function startServer() {
       const prevAvg = parseFloat(target.rating || '0') || star;
       const nextCount = prevCount + 1;
       const nextAvg = (((prevAvg * prevCount) + star) / nextCount).toFixed(1);
+      const createdAt = new Date().toISOString();
+      const reviewPayload = {
+        appId: target.id,
+        appName: target.name,
+        rating: star,
+        author: author || 'ผู้ใช้งาน',
+        text: text || '',
+        createdAt,
+      };
 
       if (db) {
-        await db.collection('reviews').add({
-          appId: target.id,
-          appName: target.name,
-          rating: star,
-          author: author || 'ผู้ใช้งาน',
-          text: text || '',
-          createdAt: new Date().toISOString(),
-        });
+        await db.collection('reviews').add(reviewPayload);
+      } else {
+        reviewsStore.unshift({ id: `rev-${Date.now()}`, ...reviewPayload });
       }
       await updateAppRecord(target.id, { reviewCount: nextCount, rating: nextAvg });
       res.json({ success: true, reviewCount: nextCount, rating: nextAvg });
