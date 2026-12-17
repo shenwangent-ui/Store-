@@ -32,9 +32,9 @@ class StoreRepository(private val context: Context) {
         private const val KEY_NOTIFICATIONS = "notifications_enabled"
         private const val KEY_USER_SESSION = "user_session_json"
         private const val KEY_PKCE_TX = "veloid_pkce_tx"
-        private const val DEFAULT_VELOID_CLIENT_ID = "vid_cde3d8011ceccd0f"
-        private const val DEFAULT_VELOID_ORIGIN = "https://ais-dev-fkqrtcavactaddxulpvsgx-74288553499.asia-southeast1.run.app"
-        const val NATIVE_REDIRECT_URI = "myapp://auth/callback"
+        private const val DEFAULT_VELOID_CLIENT_ID = "vid_pulsepay_mobile"
+        private const val DEFAULT_VELOID_ORIGIN = "https://omniauth-connect.ai.studio"
+        const val NATIVE_REDIRECT_URI = "pulsepay://auth/callback"
     }
 
     data class FetchAppsResult(
@@ -391,7 +391,7 @@ class StoreRepository(private val context: Context) {
         if (cfgRes.code == 200) {
             try {
                 val obj = JSONObject(cfgRes.body)
-                obj.optString("veloidClientId", "").takeIf { it.isNotBlank() }?.let { clientId = it }
+                obj.optString("veloidClientId", "").takeIf { it.isNotBlank() && it != "vid_cde3d8011ceccd0f" }?.let { clientId = it }
                 obj.optString("veloidOrigin", "").takeIf { it.startsWith("http") }?.let { origin = it }
                 obj.optString("veloidDiscoveryUrl", "").takeIf { it.startsWith("http") }?.let { discoveryUrl = it }
             } catch (_: Exception) {
@@ -400,8 +400,8 @@ class StoreRepository(private val context: Context) {
         }
 
         var authEndpoint = "$origin/authorize"
-        var tokenEndpoint = "$origin/token"
-        var userinfoEndpoint = "$origin/userinfo"
+        var tokenEndpoint = "$origin/api/oauth/token"
+        var userinfoEndpoint = "$origin/api/oauth/userinfo"
 
         val discRes = executeHttp(discoveryUrl)
         if (discRes.code == 200) {

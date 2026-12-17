@@ -1957,9 +1957,17 @@ async function startServer() {
 
   // --- VeloID OIDC Public PKCE (S256) & Legacy OAuth ---
   const DEFAULT_VELOID_DISCOVERY_URL =
-    'https://ais-dev-fkqrtcavactaddxulpvsgx-74288553499.asia-southeast1.run.app/.well-known/openid-configuration';
-  const VELOID_CLIENT_ID = cleanEnvVal(process.env.VELOID_CLIENT_ID) || 'vid_cde3d8011ceccd0f';
-  const VELOID_CLIENT_SECRET = cleanEnvVal(process.env.VELOID_CLIENT_SECRET);
+    'https://omniauth-connect.ai.studio/.well-known/openid-configuration';
+  const rawClientIdEnv = cleanEnvVal(process.env.VELOID_CLIENT_ID);
+  const VELOID_CLIENT_ID =
+    rawClientIdEnv && rawClientIdEnv !== 'vid_cde3d8011ceccd0f'
+      ? rawClientIdEnv
+      : 'vid_pulsepay_mobile';
+  const rawSecretEnv = cleanEnvVal(process.env.VELOID_CLIENT_SECRET);
+  const VELOID_CLIENT_SECRET =
+    rawSecretEnv && rawSecretEnv !== 'vid_cde3d8011ceccd0f'
+      ? rawSecretEnv
+      : '';
   const rawRedirectEnv = cleanEnvVal(process.env.VELOID_REDIRECT_URI);
   const VELOID_REDIRECT_URI = (() => {
     if (/^https?:\/\/\S+$/i.test(rawRedirectEnv)) {
@@ -2105,8 +2113,8 @@ async function startServer() {
 
       // If browser couldn't complete PKCE exchange (e.g. CORS), try server-side PKCE exchange against trusted VELOID_ORIGIN only
       if (Object.keys(resolvedClaims).length === 0 && body.code && body.codeVerifier && body.redirectUri) {
-        let tokenEndpoint = `${VELOID_ORIGIN}/token`;
-        let userinfoEndpoint = `${VELOID_ORIGIN}/userinfo`;
+        let tokenEndpoint = `${VELOID_ORIGIN}/api/oauth/token`;
+        let userinfoEndpoint = `${VELOID_ORIGIN}/api/oauth/userinfo`;
 
         try {
           const discRes = await fetch(VELOID_DISCOVERY_URL);
@@ -2184,7 +2192,7 @@ async function startServer() {
       } else if (typeof body.accessToken === 'string' && body.accessToken.trim()) {
         // Best-effort server verification against VeloID userinfo when directly reachable
         try {
-          const uiRes = await fetch(`${VELOID_ORIGIN}/userinfo`, {
+          const uiRes = await fetch(`${VELOID_ORIGIN}/api/oauth/userinfo`, {
             headers: { Authorization: `Bearer ${body.accessToken.trim()}` },
           });
           const uiCt = (uiRes.headers.get('content-type') || '').toLowerCase();

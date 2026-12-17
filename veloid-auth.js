@@ -1,8 +1,8 @@
 (function (global) {
     'use strict';
 
-    const DEFAULT_CLIENT_ID = 'vid_cde3d8011ceccd0f';
-    const DEFAULT_ORIGIN = 'https://ais-dev-fkqrtcavactaddxulpvsgx-74288553499.asia-southeast1.run.app';
+    const DEFAULT_CLIENT_ID = 'vid_pulsepay_mobile';
+    const DEFAULT_ORIGIN = 'https://omniauth-connect.ai.studio';
     const DEFAULT_DISCOVERY_URL = `${DEFAULT_ORIGIN}/.well-known/openid-configuration`;
     const DEFAULT_SCOPE = 'openid profile email phone';
     const TX_STORAGE_KEY = 'veloid_pkce_tx';
@@ -55,6 +55,13 @@
         if (cachedConfig && cachedConfig.redirectUriOverride) {
             return cachedConfig.redirectUriOverride;
         }
+        const isNativeAndroid = Boolean(
+            (global.ShenallNative && typeof global.ShenallNative.isAndroidApp === 'function' && global.ShenallNative.isAndroidApp()) ||
+            /ShenallAndroidApp/i.test(navigator.userAgent || '')
+        );
+        if (isNativeAndroid) {
+            return 'pulsepay://auth/callback';
+        }
         return `${window.location.origin}/simulator/callback`;
     }
 
@@ -92,7 +99,9 @@
                     const srvCt = (srvRes.headers.get('content-type') || '').toLowerCase();
                     if (srvRes.ok && srvCt.includes('application/json')) {
                         const srvData = await srvRes.json();
-                        if (srvData.veloidClientId) clientId = srvData.veloidClientId;
+                        if (srvData.veloidClientId && srvData.veloidClientId !== 'vid_cde3d8011ceccd0f') {
+                            clientId = srvData.veloidClientId;
+                        }
                         if (srvData.veloidDiscoveryUrl && /^https?:\/\/\S+$/i.test(srvData.veloidDiscoveryUrl)) {
                             discoveryUrl = srvData.veloidDiscoveryUrl;
                         }
@@ -109,8 +118,8 @@
             }
 
             let authorizationEndpoint = `${origin}/authorize`;
-            let tokenEndpoint = `${origin}/token`;
-            let userinfoEndpoint = `${origin}/userinfo`;
+            let tokenEndpoint = `${origin}/api/oauth/token`;
+            let userinfoEndpoint = `${origin}/api/oauth/userinfo`;
 
             try {
                 const discRes = await fetchWithTimeout(discoveryUrl, { method: 'GET', mode: 'cors' }, 3000);
@@ -350,7 +359,9 @@
                 if (
                     origin !== window.location.origin &&
                     !origin.endsWith('.run.app') &&
-                    !origin.includes('localhost')
+                    !origin.includes('localhost') &&
+                    !origin.includes('ai.studio') &&
+                    !origin.includes('swplayer.online')
                 ) {
                     return;
                 }
@@ -430,7 +441,7 @@
             return { handled: true, error: new Error(error) };
         }
         if (!code) return { handled: false };
-        const tx = readTx() || { redirectUri: 'myapp://auth/callback', codeVerifier: '' };
+        const tx = readTx() || { redirectUri: 'pulsepay://auth/callback', codeVerifier: '' };
         if (state && tx.state && state !== tx.state) {
             clearTx();
             return { handled: true, error: new Error('ค่า State ไม่ตรงกัน') };

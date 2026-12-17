@@ -276,7 +276,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val data = intent?.data ?: return
-        if (data.scheme == "myapp" && data.host == "auth" && data.path == "/callback") {
+        if ((data.scheme == "pulsepay" || data.scheme == "myapp") && data.host == "auth" && data.path == "/callback") {
             val code = data.getQueryParameter("code") ?: ""
             val state = data.getQueryParameter("state") ?: ""
             val error = data.getQueryParameter("error") ?: ""
