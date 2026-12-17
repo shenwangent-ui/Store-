@@ -27,8 +27,6 @@ class StoreRepository(private val context: Context) {
 
     companion object {
         private const val PREFS_NAME = "shenall_native_prefs"
-        private const val KEY_CUSTOM_BASE_URL = "custom_base_url"
-        private const val KEY_AISTUDIO_COOKIE = "aistudio_cookie"
         private const val KEY_CACHED_APPS = "cached_apps_json"
         private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_NOTIFICATIONS = "notifications_enabled"
@@ -47,9 +45,7 @@ class StoreRepository(private val context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    @Volatile
-    var activeBaseUrl: String = getCustomBaseUrl() ?: BuildConfig.PRE_BASE_URL
-        private set
+    val activeBaseUrl: String = BuildConfig.PRIMARY_BASE_URL.trim().trimEnd('/')
 
     fun isDarkMode(): Boolean = prefs.getBoolean(KEY_DARK_MODE, false)
 
@@ -61,31 +57,6 @@ class StoreRepository(private val context: Context) {
 
     fun setNotificationsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_NOTIFICATIONS, enabled).apply()
-    }
-
-    fun getCustomBaseUrl(): String? {
-        return prefs.getString(KEY_CUSTOM_BASE_URL, null)
-            ?.trim()
-            ?.trimEnd('/')
-            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-    }
-
-    fun setCustomBaseUrl(rawUrl: String?) {
-        val clean = rawUrl?.trim()?.trimEnd('/')
-        if (clean.isNullOrBlank()) {
-            prefs.edit().remove(KEY_CUSTOM_BASE_URL).apply()
-            activeBaseUrl = BuildConfig.PRE_BASE_URL
-        } else {
-            val withScheme = if (clean.startsWith("http://") || clean.startsWith("https://")) clean else "https://$clean"
-            prefs.edit().putString(KEY_CUSTOM_BASE_URL, withScheme).apply()
-            activeBaseUrl = withScheme
-        }
-    }
-
-    fun getAiStudioCookie(): String = prefs.getString(KEY_AISTUDIO_COOKIE, "") ?: ""
-
-    fun setAiStudioCookie(cookie: String) {
-        prefs.edit().putString(KEY_AISTUDIO_COOKIE, cookie).apply()
     }
 
     fun saveUserSession(user: UserSession?) {
@@ -121,30 +92,37 @@ class StoreRepository(private val context: Context) {
         }
     }
 
+    private val cachedIcons: Set<String> by lazy {
+        try {
+            (context.assets.list("cached_icons") ?: emptyArray()).toSet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
     fun resolveAssetUrl(raw: String): String {
         val clean = raw.trim()
         if (clean.isBlank()) return ""
-        if (clean.startsWith("http://") || clean.startsWith("https://") || clean.startsWith("data:")) {
+        if (clean.startsWith("https://") || clean.startsWith("data:")) {
             return clean
         }
-        val base = activeBaseUrl.trimEnd('/')
+        if (clean.startsWith("http://")) {
+            return "https://" + clean.removePrefix("http://")
+        }
         val path = if (clean.startsWith("/")) clean else "/$clean"
-        return "$base$path"
+        return "$activeBaseUrl$path"
     }
 
-    fun cookieForUrl(url: String): String {
-        val cookie = getAiStudioCookie()
-        if (cookie.isBlank()) return ""
-        return if (url.startsWith(BuildConfig.DEV_BASE_URL) || url.startsWith(activeBaseUrl)) cookie else ""
+    fun findCachedAssetUri(raw: String): String? {
+        val fileName = raw.trim().substringAfterLast('/')
+        return if (fileName.isNotBlank() && cachedIcons.contains(fileName)) {
+            "file:///android_asset/cached_icons/$fileName"
+        } else {
+            null
+        }
     }
 
-    private fun candidateBaseUrls(): List<String> {
-        val list = linkedSetOf<String>()
-        getCustomBaseUrl()?.let { list.add(it) }
-        list.add(BuildConfig.PRE_BASE_URL.trimEnd('/'))
-        list.add(BuildConfig.DEV_BASE_URL.trimEnd('/'))
-        return list.toList()
-    }
+    fun cookieForUrl(url: String): String = ""
 
     private data class HttpResult(val code: Int, val body: String)
 
@@ -153,19 +131,18 @@ class StoreRepository(private val context: Context) {
         method: String = "GET",
         jsonBody: String? = null
     ): HttpResult {
+        if (!urlStr.startsWith("https://")) {
+            return HttpResult(-1, "")
+        }
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
-                instanceFollowRedirects = false
+                instanceFollowRedirects = true
                 connectTimeout = 7000
                 readTimeout = 10000
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "ShenallNativeAndroid/${BuildConfig.VERSION_NAME}")
-                val cookie = cookieForUrl(urlStr)
-                if (cookie.isNotBlank()) {
-                    setRequestProperty("Cookie", cookie)
-                }
                 if (jsonBody != null) {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -184,30 +161,19 @@ class StoreRepository(private val context: Context) {
     }
 
     fun fetchStoreApps(): FetchAppsResult {
-        var sawDevAuthGate = false
-
-        for (base in candidateBaseUrls()) {
-            val res = executeHttp("$base/api/apps")
-            if (res.code == 200 && res.body.trimStart().startsWith("[")) {
-                val parsed = parseAppsJson(res.body)
-                if (parsed.isNotEmpty()) {
-                    activeBaseUrl = base
-                    prefs.edit().putString(KEY_CACHED_APPS, res.body).apply()
-                    return FetchAppsResult(parsed, SyncStatus.LIVE_SYNCED, base)
-                }
-            } else if ((res.code in 300..399 || res.code == 401 || res.code == 403) && base == BuildConfig.DEV_BASE_URL.trimEnd('/')) {
-                sawDevAuthGate = true
+        val res = executeHttp("$activeBaseUrl/api/apps")
+        if (res.code == 200 && res.body.trimStart().startsWith("[")) {
+            val parsed = parseAppsJson(res.body)
+            if (parsed.isNotEmpty()) {
+                prefs.edit().putString(KEY_CACHED_APPS, res.body).apply()
+                return FetchAppsResult(parsed, SyncStatus.LIVE_SYNCED, activeBaseUrl)
             }
         }
 
-        if (sawDevAuthGate && getCustomBaseUrl() == null) {
-            activeBaseUrl = BuildConfig.DEV_BASE_URL.trimEnd('/')
-        }
         val cachedRaw = prefs.getString(KEY_CACHED_APPS, null)
         val cachedApps = if (!cachedRaw.isNullOrBlank()) parseAppsJson(cachedRaw) else emptyList()
         val fallbackApps = cachedApps.ifEmpty { loadBundledSeedApps() }
-        val status = if (sawDevAuthGate) SyncStatus.NEEDS_DEV_AUTH else SyncStatus.OFFLINE_CACHE
-        return FetchAppsResult(fallbackApps, status, activeBaseUrl)
+        return FetchAppsResult(fallbackApps, SyncStatus.OFFLINE_CACHE, activeBaseUrl)
     }
 
     private fun loadBundledSeedApps(): List<StoreApp> {
@@ -566,8 +532,8 @@ class StoreRepository(private val context: Context) {
         onProgress: (Int, String) -> Unit
     ): Result<File> {
         val resolvedUrl = resolveAssetUrl(rawUrl)
-        if (resolvedUrl.isBlank() || resolvedUrl.startsWith("#")) {
-            return Result.failure(IllegalArgumentException("ยังไม่มีไฟล์ APK สำหรับแอปนี้"))
+        if (resolvedUrl.isBlank() || resolvedUrl.startsWith("#") || !resolvedUrl.startsWith("https://")) {
+            return Result.failure(IllegalArgumentException("ไม่พบลิงก์ดาวน์โหลดที่ปลอดภัย (HTTPS)"))
         }
         var conn: HttpURLConnection? = null
         return try {
@@ -580,10 +546,7 @@ class StoreRepository(private val context: Context) {
                 instanceFollowRedirects = true
                 connectTimeout = 15000
                 readTimeout = 30000
-                val cookie = cookieForUrl(resolvedUrl)
-                if (cookie.isNotBlank()) {
-                    setRequestProperty("Cookie", cookie)
-                }
+                setRequestProperty("User-Agent", "ShenallNativeAndroid/${BuildConfig.VERSION_NAME}")
             }
             conn.connect()
 

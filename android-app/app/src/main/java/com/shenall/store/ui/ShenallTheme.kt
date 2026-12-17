@@ -34,15 +34,15 @@ object ShenallColors {
 
     val LightBg = Color(0xFFF5F6F8)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightSubtle = Color(0xFFE2E8F0)
-    val LightBorder = Color(0x140F172A)
+    val LightSubtle = Color(0xFFE9ECEF)
+    val LightBorder = Color(0x120F172A)
     val LightInk = Color(0xFF0F172A)
     val LightMuted = Color(0xFF64748B)
 
     val DarkBg = Color(0xFF09090B)
     val DarkSurface = Color(0xFF18181B)
     val DarkSubtle = Color(0xFF27272A)
-    val DarkBorder = Color(0x1FFFFFFF)
+    val DarkBorder = Color(0x1AFFFFFF)
     val DarkInk = Color(0xFFF4F4F5)
     val DarkMuted = Color(0xFFA1A1AA)
 }
@@ -119,12 +119,14 @@ fun ShenallAppSquircle(
     cookieHeader: String,
     size: Dp,
     cornerRadius: Dp,
-    emojiFontSize: TextUnit = 24.sp,
+    emojiFontSize: TextUnit = 26.sp,
+    fallbackAssetUri: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(cornerRadius)
     val gradient = gradientForBgClass(bgClass, appName)
+    val preferredUrl = fallbackAssetUri?.takeIf { it.isNotBlank() } ?: iconUrl
 
     Box(
         modifier = modifier
@@ -134,12 +136,14 @@ fun ShenallAppSquircle(
             .border(1.dp, MaterialTheme.colorScheme.outline, shape),
         contentAlignment = Alignment.Center
     ) {
-        if (iconUrl.isNotBlank()) {
+        if (preferredUrl.isNotBlank()) {
             val req = ImageRequest.Builder(context)
-                .data(iconUrl)
+                .data(preferredUrl)
                 .crossfade(true)
                 .apply {
-                    if (cookieHeader.isNotBlank()) addHeader("Cookie", cookieHeader)
+                    if (cookieHeader.isNotBlank() && preferredUrl.startsWith("http")) {
+                        addHeader("Cookie", cookieHeader)
+                    }
                 }
                 .build()
 
@@ -149,25 +153,30 @@ fun ShenallAppSquircle(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
                 loading = {
-                    FallbackEmoji(emojiIcon, appName, emojiFontSize)
+                    CenteredFallbackEmoji(emojiIcon, appName, emojiFontSize)
                 },
                 error = {
-                    FallbackEmoji(emojiIcon, appName, emojiFontSize)
+                    CenteredFallbackEmoji(emojiIcon, appName, emojiFontSize)
                 }
             )
         } else {
-            FallbackEmoji(emojiIcon, appName, emojiFontSize)
+            CenteredFallbackEmoji(emojiIcon, appName, emojiFontSize)
         }
     }
 }
 
 @Composable
-private fun FallbackEmoji(emojiIcon: String, appName: String, fontSize: TextUnit) {
+private fun CenteredFallbackEmoji(emojiIcon: String, appName: String, fontSize: TextUnit) {
     val text = emojiIcon.trim().ifBlank { appName.take(1).uppercase() }
-    Text(
-        text = text,
-        fontSize = fontSize,
-        fontWeight = FontWeight.ExtraBold,
-        color = Color.White
-    )
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = fontSize,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White
+        )
+    }
 }

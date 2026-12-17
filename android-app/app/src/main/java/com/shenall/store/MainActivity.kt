@@ -20,7 +20,6 @@ import com.shenall.store.data.StoreRepository
 import com.shenall.store.model.DeveloperProfile
 import com.shenall.store.model.DownloadState
 import com.shenall.store.model.StoreApp
-import com.shenall.store.model.SyncStatus
 import com.shenall.store.model.UserSession
 import com.shenall.store.ui.ShenallStoreRoot
 import com.shenall.store.ui.ShenallTheme
@@ -35,8 +34,6 @@ class MainActivity : AppCompatActivity() {
     private val snackbarHostState = SnackbarHostState()
 
     private var apps by mutableStateOf<List<StoreApp>>(emptyList())
-    private var syncStatus by mutableStateOf(SyncStatus.CONNECTING)
-    private var isLoadingApps by mutableStateOf(false)
     private var installedPackages by mutableStateOf<Map<String, String>>(emptyMap())
     private var userSession by mutableStateOf<UserSession?>(null)
     private var developerProfile by mutableStateOf<DeveloperProfile?>(null)
@@ -87,8 +84,6 @@ class MainActivity : AppCompatActivity() {
                 ShenallStoreRoot(
                     repository = repository,
                     apps = apps,
-                    syncStatus = syncStatus,
-                    isLoadingApps = isLoadingApps,
                     installedPackages = installedPackages,
                     userSession = userSession,
                     developerProfile = developerProfile,
@@ -100,7 +95,6 @@ class MainActivity : AppCompatActivity() {
                         darkMode = enabled
                         repository.setDarkMode(enabled)
                     },
-                    onRefreshCatalog = { refreshAllData() },
                     onStartInstall = { app, arch -> startNativeDownload(app, arch) },
                     onTriggerApkIntent = { file -> installApkWithPermissionCheck(file) },
                     onDismissDownload = { downloadState = DownloadState() },
@@ -127,20 +121,12 @@ class MainActivity : AppCompatActivity() {
                         userSession = null
                         developerProfile = null
                     },
-                    onUpdateCustomServer = { rawUrl ->
-                        repository.setCustomBaseUrl(rawUrl)
-                        refreshAllData()
-                    },
-                    onSaveDevCookie = { cookie ->
-                        repository.setAiStudioCookie(cookie)
-                        refreshAllData()
-                    },
                     snackbarHostState = snackbarHostState
                 )
             }
         }
 
-        refreshAllData()
+        syncStoreCatalogSilently()
         handleIncomingIntent(intent)
     }
 
@@ -154,13 +140,10 @@ class MainActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
     }
 
-    private fun refreshAllData() {
-        if (isLoadingApps) return
-        isLoadingApps = true
+    private fun syncStoreCatalogSilently() {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { repository.fetchStoreApps() }
             apps = result.apps
-            syncStatus = result.syncStatus
             installedPackages = withContext(Dispatchers.IO) { repository.getInstalledPackagesMap() }
             val currentUser = userSession
             if (currentUser != null && currentUser.provider != "guest") {
@@ -168,7 +151,6 @@ class MainActivity : AppCompatActivity() {
                     repository.fetchDeveloperProfile(currentUser.email)
                 }
             }
-            isLoadingApps = false
         }
     }
 

@@ -3,6 +3,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val shenallBaseUrl: String = (
+    System.getenv("SHENALL_BASE_URL")?.takeIf { it.isNotBlank() }
+        ?: (project.findProperty("SHENALL_BASE_URL") as? String)?.takeIf { it.isNotBlank() }
+        ?: "https://shenweb.swplayer.online"
+).trim().trimEnd('/')
+
 android {
     namespace = "com.shenall.store"
     compileSdk = 34
@@ -11,19 +17,14 @@ android {
         applicationId = "com.shenall.store"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "3.0.0"
+        versionCode = 5
+        versionName = "3.0.2"
 
-        // Shared Shenall Store API & Firestore backend origins
+        // Owner's official HTTPS domain (no internal preview URLs exposed)
         buildConfigField(
             "String",
-            "PRE_BASE_URL",
-            "\"https://ais-pre-22qvp5ah3ez4cc6a45vxax-74288553499.asia-southeast1.run.app\""
-        )
-        buildConfigField(
-            "String",
-            "DEV_BASE_URL",
-            "\"https://ais-dev-22qvp5ah3ez4cc6a45vxax-74288553499.asia-southeast1.run.app\""
+            "PRIMARY_BASE_URL",
+            "\"$shenallBaseUrl\""
         )
     }
 

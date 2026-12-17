@@ -27,6 +27,8 @@ jobs:
 
       - name: Build Shenall Store Debug APK
         working-directory: android-app
+        env:
+          SHENALL_BASE_URL: ${{ vars.SHENALL_BASE_URL }}
         run: gradle assembleDebug --no-daemon
 
       - name: Upload ShenallStore-debug.apk
