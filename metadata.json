@@ -1,0 +1,6 @@
+{
+  "name": "Shenall Store",
+  "description": "Shenall Products Website Store imported from GitHub (https://github.com/shenwangproducts/website_store)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

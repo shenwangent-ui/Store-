@@ -1,0 +1,2008 @@
+const CHATCHAT_CLIENT_ID = "9c45f09626924ffc387e39a56c901fd9";
+const REDIRECT_URI = window.location.origin + window.location.pathname;
+
+window.appDatabase = window.appDatabase || []; // 🌟 เก็บข้อมูลแอปที่โหลดมาจาก Firebase
+
+function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function isImageSrc(value) {
+    if (typeof value !== 'string') return false;
+    const trimmed = value.trim();
+    return /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('data:image/');
+}
+
+const ShenallBridge = {
+    isAndroidApp() {
+        try {
+            if (window.ShenallNative && typeof window.ShenallNative.isAndroidApp === 'function') {
+                return Boolean(window.ShenallNative.isAndroidApp());
+            }
+            if (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function') {
+                return Boolean(window.Capacitor.isNativePlatform());
+            }
+            return /ShenallAndroidApp/i.test(navigator.userAgent || '');
+        } catch {
+            return false;
+        }
+    },
+    getInstalledMap() {
+        try {
+            if (window.ShenallNative && typeof window.ShenallNative.getInstalledPackagesJson === 'function') {
+                return JSON.parse(window.ShenallNative.getInstalledPackagesJson() || '{}') || {};
+            }
+        } catch {}
+        return {};
+    },
+    launchApp(packageName) {
+        try {
+            if (packageName && window.ShenallNative && typeof window.ShenallNative.launchApp === 'function') {
+                return Boolean(window.ShenallNative.launchApp(packageName));
+            }
+        } catch {}
+        return false;
+    }
+};
+window.ShenallBridge = ShenallBridge;
+
+window.onShenallNativeProgress = function (percent, statusMsg, stage) {
+    const bar = document.getElementById('progressBar');
+    const pctText = document.getElementById('progressText');
+    const statusText = document.getElementById('statusText');
+    const stateDown = document.getElementById('stateDownloading');
+    const stateReady = document.getElementById('stateReady');
+    const btnClose = document.getElementById('btnCloseModal');
+
+    if (bar && typeof percent === 'number') bar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    if (pctText && typeof percent === 'number') pctText.innerText = `${Math.max(0, Math.min(100, percent))}%`;
+    if (statusText && statusMsg) {
+        statusText.innerText = statusMsg;
+        statusText.classList.toggle('ai-scanning', stage === 'downloading');
+    }
+
+    if (stage === 'ready') {
+        if (stateDown) stateDown.classList.add('hidden');
+        if (stateReady) stateReady.classList.remove('hidden');
+        if (btnClose) btnClose.classList.remove('hidden');
+    } else if (stage === 'error') {
+        if (btnClose) btnClose.classList.remove('hidden');
+        if (statusText) statusText.className = 'text-xs font-bold text-rose-600 dark:text-rose-400';
+    }
+};
+
+document.addEventListener("DOMContentLoaded", async () => {
+    if (ShenallBridge.isAndroidApp()) {
+        document.documentElement.classList.add('shenall-android-app');
+    }
+    loadSettings(); // โหลดการตั้งค่าเมื่อเปิดแอป
+    const urlParams = new URLSearchParams(window.location.search);
+    const appId = urlParams.get('id'); // 🌟 รองรับ Deep link เข้าหน้าแอปตรงๆ
+
+    if (window.VeloIDAuth) {
+        const veloidOutcome = await window.VeloIDAuth.handleRedirectFallback();
+        if (veloidOutcome && veloidOutcome.handled) {
+            showProfilePage();
+            if (veloidOutcome.user) {
+                showToast('ยินดีต้อนรับ ' + veloidOutcome.user.name);
+            } else if (veloidOutcome.error) {
+                showToast('⚠️ ' + veloidOutcome.error.message);
+            }
+            checkUserLoginState();
+            return;
+        }
+    }
+
+    const code = urlParams.get('code');
+    if (code) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+        showProfilePage(); // เปิดหน้าโปรไฟล์เพื่อให้เห็นสถานะตอนกำลังโหลด
+        await processOAuthCode(code);
+    } else {
+        checkUserLoginState();
+        if (appId) {
+            checkAndOpenSharedApp(appId);
+        }
+    }
+});
+
+// 🌟 ฟังก์ชันสร้าง ID ของแอปตามรูปแบบ (PackageName_AppName_Developer) แบบไม่มีเว้นวรรค
+function generateAppId(app) {
+    const pkg = app.package || 'com.shenall.app';
+    const name = (app.name || '').replace(/\s+/g, '');
+    const dev = (app.developer || '').replace(/\s+/g, '');
+    return `${pkg}_${name}_${dev}`;
+}
+
+// 🌟 ฟังก์ชันสำหรับตรวจสอบและเปิดแอปจาก URL (รอให้ฐานข้อมูลโหลดเสร็จก่อน)
+function checkAndOpenSharedApp(appId) {
+    let attempts = 0;
+    const interval = setInterval(() => {
+        if (window.appDatabase && window.appDatabase.length > 0) {
+            clearInterval(interval);
+            // ค้นหาแอปจาก Package Name, ID, หรือชื่อแอป
+            const app = window.appDatabase.find(a => a.package === appId || a.id === appId || a.name === appId);
+            if (app) {
+                openAppDetail(app.name, null, null, null, null, null, null, true); // เปิดแอปโดยไม่ pushState ซ้ำ
+            } else {
+                showToast('ไม่พบแอปพลิเคชันที่คุณค้นหา');
+            }
+        } else if (attempts > 50) { // Timeout 5 วินาที
+            clearInterval(interval);
+        }
+        attempts++;
+    }, 100);
+}
+
+// 🌟 ดักจับการกดปุ่ม Back/Forward ของเบราว์เซอร์ เพื่อให้เปลี่ยนหน้าตาม URL ได้
+window.addEventListener('popstate', (event) => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const appId = urlParams.get('id');
+    if (appId) {
+        const app = window.appDatabase.find(a => generateAppId(a) === appId || a.package === appId || a.id === appId || a.name === appId);
+        if (app) openAppDetail(app.name, null, null, null, null, null, null, true);
+        else showHomePage(true);
+    } else {
+        if (event.state && event.state.view === 'profile') showProfilePage(true);
+        else if (event.state && event.state.view === 'manage') showManageAppsPage(event.state.tab || 'installed', true);
+        else if (event.state && event.state.view === 'legal') showLegalPage(event.state.type || 'terms', true);
+        else showHomePage(true);
+    }
+});
+
+window.loginWithVeloID = function() {
+    if (!window.VeloIDAuth) {
+        showToast('⚠️ ระบบ VeloID กำลังโหลด กรุณาลองอีกครั้ง');
+        return;
+    }
+    window.VeloIDAuth.loginWithPopup({
+        onProgress: (msg) => showToast(msg),
+        onSuccess: (user) => {
+            showToast('ยินดีต้อนรับ ' + (user.name || 'VeloID User'));
+            checkUserLoginState();
+        },
+        onError: (err) => {
+            console.warn('VeloID login notice:', err && err.message ? err.message : err);
+            showToast('⚠️ ' + (err && err.message ? err.message : 'เข้าสู่ระบบด้วย VeloID ไม่สำเร็จ'));
+        },
+    });
+};
+
+function loginWithChatchat() {
+    window.loginWithVeloID();
+}
+
+async function processOAuthCode(code) {
+    showToast('กำลังยืนยันตัวตน...');
+    try {
+        const response = await fetch('/api/oauth/callback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code, redirect_uri: REDIRECT_URI })
+        });
+        if (!response.ok) throw new Error('Login failed');
+        const data = await response.json();
+        if (data.success && data.user) {
+            localStorage.setItem('shenall_user', JSON.stringify(data.user)); // ใช้คีย์เดียวกันทั้งระบบ
+            showToast('ยินดีต้อนรับ ' + data.user.name);
+            checkUserLoginState();
+        }
+    } catch (error) {
+        console.error('OAuth Error:', error);
+        showToast('เกิดข้อผิดพลาดในการเข้าสู่ระบบ');
+        checkUserLoginState();
+    }
+}
+
+function loginAsGuest() {
+    const guestUser = {
+        name: 'ผู้เยี่ยมชม (Guest)',
+        email: 'guest@shenall.store',
+        isGuest: true,
+        loginTime: Date.now()
+    };
+    localStorage.setItem('shenall_user', JSON.stringify(guestUser));
+    showToast('เข้าสู่ระบบในฐานะผู้เยี่ยมชม (ใช้งานได้ 24 ชม.)');
+    checkUserLoginState();
+}
+
+function checkUserLoginState() {
+    const userStr = localStorage.getItem('shenall_user');
+    const loggedOutView = document.getElementById('profile-logged-out');
+    const loggedInView = document.getElementById('profile-logged-in');
+    const logoutBtn = document.getElementById('logout-btn');
+
+    if (userStr && loggedInView && loggedOutView) {
+        const user = JSON.parse(userStr);
+        
+        // 🌟 ตรวจสอบการหมดอายุของผู้เยี่ยมชม (24 ชั่วโมง)
+        if (user.isGuest && user.loginTime) {
+            const hoursElapsed = (Date.now() - user.loginTime) / (1000 * 60 * 60);
+            if (hoursElapsed >= 24) {
+                localStorage.removeItem('shenall_user');
+                showMobileAlert('เซสชันหมดอายุ', 'บัญชีผู้เยี่ยมชมของคุณหมดอายุแล้ว กรุณาล็อกอินใหม่อีกครั้ง');
+                checkUserLoginState();
+                return;
+            }
+        }
+
+        document.getElementById('profile-name').innerText = user.name || 'ผู้ใช้งาน Shenall';
+        document.getElementById('profile-email').innerText = user.email || 'user@shenall.store';
+        const profileAvatarEl = document.getElementById('profile-avatar-letter');
+        const navAvatarEl = document.getElementById('nav-profile-avatar');
+        const initialChar = escapeHtml((user.name || 'U').charAt(0).toUpperCase());
+        const safeAvatar = user.avatar && /^https?:\/\//i.test(user.avatar) ? user.avatar : '';
+        if (profileAvatarEl) {
+            if (safeAvatar) {
+                profileAvatarEl.innerHTML = `<img src="${escapeHtml(safeAvatar)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${initialChar}'">`;
+            } else {
+                profileAvatarEl.innerText = (user.name || 'U').charAt(0).toUpperCase();
+            }
+        }
+        if (navAvatarEl) {
+            if (safeAvatar) {
+                navAvatarEl.innerHTML = `<img src="${escapeHtml(safeAvatar)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${initialChar}'">`;
+            } else {
+                navAvatarEl.innerText = (user.name || 'U').charAt(0).toUpperCase();
+            }
+        }
+
+        loggedOutView.classList.add('hidden');
+        loggedInView.classList.remove('hidden');
+        loggedInView.classList.add('flex');
+        if (logoutBtn) logoutBtn.classList.remove('hidden');
+        loadStoreDeveloperProfileSection(user);
+    } else if (loggedInView && loggedOutView) {
+        // ถ้าไม่ได้ล็อกอิน
+        loggedInView.classList.add('hidden');
+        loggedInView.classList.remove('flex');
+        loggedOutView.classList.remove('hidden');
+        if (logoutBtn) logoutBtn.classList.add('hidden');
+        const navAvatar = document.getElementById('nav-profile-avatar');
+        if (navAvatar) {
+            navAvatar.innerHTML = `<svg class="w-4 h-4 opacity-85" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>`;
+        }
+        const devSection = document.getElementById('profile-dev-section');
+        if (devSection) {
+            devSection.classList.add('hidden');
+            devSection.innerHTML = '';
+        }
+    }
+}
+
+async function loadStoreDeveloperProfileSection(user) {
+    const devSection = document.getElementById('profile-dev-section');
+    if (!devSection || !user || !user.email || user.isGuest) {
+        if (devSection) {
+            devSection.classList.add('hidden');
+            devSection.innerHTML = '';
+        }
+        return;
+    }
+
+    let profile = null;
+    try {
+        const cached = localStorage.getItem('shenall_dev_profile_' + user.email);
+        if (cached) {
+            const parsed = JSON.parse(cached);
+            if (parsed && parsed.brandName) profile = parsed;
+        }
+    } catch {}
+
+    try {
+        const res = await fetch(`/api/developers/${encodeURIComponent(user.email)}`);
+        if (res.ok) {
+            const data = await res.json();
+            if (data && data.brandName) {
+                profile = data;
+                localStorage.setItem('shenall_dev_profile_' + user.email, JSON.stringify(data));
+            }
+        }
+    } catch {}
+
+    if (!profile) {
+        devSection.classList.remove('hidden');
+        devSection.innerHTML = `
+            <div class="rounded-[24px] shenall-surface p-5 flex items-center justify-between gap-4">
+                <div class="min-w-0">
+                    <div class="text-sm font-extrabold text-slate-950 dark:text-white">บัญชีผู้พัฒนาแอป (Developer)</div>
+                    <div class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">ลงทะเบียนฟรี เพื่ออัปโหลดแอปขึ้นสโตร์ได้ทันที</div>
+                </div>
+                <a href="console.html" class="shrink-0 h-10 px-4 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-xs font-bold flex items-center shenall-press">
+                    เปิด Console
+                </a>
+            </div>
+        `;
+        return;
+    }
+
+    const brand = escapeHtml(profile.brandName || user.name || 'นักพัฒนา');
+    const accountType = escapeHtml(profile.accountType || 'บุคคลทั่วไป');
+    const address = escapeHtml(profile.address || 'ยังไม่ได้ระบุ');
+    const website = (profile.website || '').trim();
+    const logo = profile.logoUrl || profile.logoBase64 || '';
+    const initial = escapeHtml((profile.brandName || user.name || 'D').charAt(0).toUpperCase());
+    const logoHtml = isImageSrc(logo)
+        ? `<img src="${escapeHtml(logo)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${initial}'">`
+        : initial;
+
+    devSection.classList.remove('hidden');
+    devSection.innerHTML = `
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-2 px-2">บัญชีผู้พัฒนาแอป</h3>
+        <div class="rounded-[24px] shenall-surface p-5">
+            <div class="flex items-center gap-3.5 pb-4 border-b border-slate-900/[0.06] dark:border-white/[0.08]">
+                <div class="w-14 h-14 rounded-full bg-gradient-to-tr from-emerald-500 to-teal-700 ring-2 ring-emerald-500/20 flex items-center justify-center overflow-hidden text-white font-extrabold text-xl shrink-0">
+                    ${logoHtml}
+                </div>
+                <div class="min-w-0 flex-1">
+                    <div class="font-extrabold text-base text-slate-950 dark:text-white truncate">${brand}</div>
+                    <div class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate">${accountType} · ${escapeHtml(profile.email || user.email)}</div>
+                </div>
+            </div>
+            <div class="py-3.5 space-y-1.5 text-xs text-slate-600 dark:text-zinc-300">
+                <div><span class="font-bold text-slate-900 dark:text-white">ที่อยู่ติดต่อ:</span> ${address}</div>
+                ${website && /^https?:\/\/.+/i.test(website) ? `<div><span class="font-bold text-slate-900 dark:text-white">เว็บไซต์:</span> <a href="${escapeHtml(website)}" target="_blank" rel="noopener noreferrer" class="text-emerald-700 dark:text-emerald-400 hover:underline break-all">${escapeHtml(website)}</a></div>` : ''}
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 pt-1">
+                <a href="console.html?view=profile" class="h-10 flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition-colors">
+                    ดูโปรไฟล์นักพัฒนา
+                </a>
+                <a href="console.html" class="h-10 flex items-center justify-center bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 font-bold rounded-xl text-xs transition-colors">
+                    จัดการแอปใน Console
+                </a>
+            </div>
+        </div>
+    `;
+}
+
+function logoutUser() {
+    localStorage.removeItem('shenall_user');
+    showToast('ออกจากระบบเรียบร้อยแล้ว');
+    checkUserLoginState();
+    showHomePage();
+}
+
+// 🌟 ฟังก์ชันสำหรับซิงก์ข้อมูลโปรไฟล์ผู้ใช้ไปยัง Backend
+async function syncUserProfileWithBackend() {
+    const userStr = localStorage.getItem('shenall_user');
+    if (userStr) {
+        const user = JSON.parse(userStr);
+        if (user.email) { // ต้องมีอีเมลจึงจะซิงก์ได้
+            try {
+                await fetch('/api/users/sync', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: user.email, name: user.name, avatar: user.avatar })
+                });
+            } catch (error) { console.error('Error syncing user profile:', error); }
+        }
+    }
+}
+
+// 🌟 ระบบเปลี่ยนรูปโปรไฟล์และชื่อ
+function editProfilePicture() {
+    document.getElementById('profileAvatarInput').click();
+}
+
+function handleProfileAvatarChange(input) {
+    if (input.files && input.files[0]) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const userStr = localStorage.getItem('shenall_user');
+            if (userStr) {
+                const user = JSON.parse(userStr);
+                user.avatar = e.target.result; // เซฟรูปเป็น Base64 ลงใน LocalStorage ชั่วคราว
+                localStorage.setItem('shenall_user', JSON.stringify(user));
+                checkUserLoginState();
+                syncUserProfileWithBackend(); // 🌟 ซิงก์รูปใหม่ขึ้น Backend
+                showToast('เปลี่ยนรูปโปรไฟล์สำเร็จ');
+            }
+        };
+        reader.readAsDataURL(input.files[0]);
+    }
+}
+
+function editProfileName() {
+    const userStr = localStorage.getItem('shenall_user');
+    if (userStr) {
+        const user = JSON.parse(userStr);
+        const newName = prompt('กรุณากรอกชื่อใหม่ของคุณ:', user.name || '');
+        if (newName !== null && newName.trim() !== '') {
+            user.name = newName.trim();
+            localStorage.setItem('shenall_user', JSON.stringify(user));
+            syncUserProfileWithBackend(); // 🌟 ซิงก์ชื่อใหม่ขึ้น Backend
+            checkUserLoginState();
+            showToast('เปลี่ยนชื่อโปรไฟล์สำเร็จ');
+        }
+    }
+}
+
+function toggleMobileSearchOverlay() {
+    const overlay = document.getElementById('mobileSearchOverlay');
+    if (overlay.classList.contains('hidden')) {
+        overlay.classList.remove('hidden');
+        setTimeout(() => {
+            overlay.classList.remove('opacity-0');
+            document.getElementById('mobileSearchInput').focus();
+        }, 10);
+    } else {
+        overlay.classList.add('opacity-0');
+        setTimeout(() => overlay.classList.add('hidden'), 300);
+    }
+}
+
+function handleSearch(query) {
+    const dropdown = document.getElementById('mobileSearchDropdown');
+    if (!dropdown) return;
+    const searchKeyword = query.toLowerCase().trim();
+
+    if (searchKeyword === '') {
+        dropdown.innerHTML = '<div class="text-center text-slate-400 dark:text-zinc-500 mt-10 text-sm">พิมพ์ชื่อแอป เกม หรือชื่อค่ายผู้พัฒนาเพื่อค้นหาทันที</div>';
+        return;
+    }
+
+    const results = window.appDatabase.filter(app =>
+        app.status === 'approved' && (
+            (app.name || '').toLowerCase().includes(searchKeyword) ||
+            (app.developer || '').toLowerCase().includes(searchKeyword) ||
+            (app.category || '').toLowerCase().includes(searchKeyword)
+        )
+    );
+    dropdown.innerHTML = '';
+
+    if (results.length === 0) {
+        dropdown.innerHTML = `<div class="p-10 text-center text-slate-500 dark:text-zinc-400"><div class="text-sm font-bold text-slate-800 dark:text-zinc-200">ไม่พบ "${escapeHtml(query)}"</div><div class="text-xs mt-1">ลองค้นหาด้วยคำสั้นลง หรือชื่อค่ายผู้พัฒนา</div></div>`;
+        return;
+    }
+
+    const list = document.createElement('div');
+    list.className = 'rounded-[24px] shenall-surface overflow-hidden divide-y divide-slate-900/[0.06] dark:divide-white/[0.07]';
+    results.forEach(app => {
+        const row = document.createElement('div');
+        row.className = 'flex items-center gap-3.5 px-4 py-3.5 hover:bg-slate-50 dark:hover:bg-white/[0.04] cursor-pointer transition-colors';
+        row.onclick = () => {
+            const inp = document.getElementById('mobileSearchInput');
+            if (inp) inp.value = '';
+            toggleMobileSearchOverlay();
+            openAppDetail(app.name);
+        };
+
+        const iconBgClass = escapeHtml(app.bgClass || getIconBg(app.name || ''));
+        const fallbackEmoji = escapeHtml(app.icon || '📱');
+        const displayIcon = isImageSrc(app.iconUrl)
+            ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
+            : fallbackEmoji;
+        const jsName = (app.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+        row.innerHTML = `
+            <div class="w-12 h-12 ${iconBgClass} squircle flex items-center justify-center overflow-hidden text-white text-xl shrink-0">${displayIcon}</div>
+            <div class="flex-1 min-w-0">
+                <div class="font-bold text-slate-950 dark:text-white text-sm truncate">${escapeHtml(app.name || 'Unknown')}</div>
+                <div class="text-xs text-slate-500 dark:text-zinc-400 truncate">${escapeHtml(app.developer || 'Unknown')} · ${escapeHtml(app.size || '0 MB')} · ★ ${escapeHtml(app.rating || '0.0')}</div>
+            </div>
+            <button type="button" onclick="event.stopPropagation(); toggleMobileSearchOverlay(); quickInstallFromCard('${jsName}')" class="h-8 px-4 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors shrink-0 cursor-pointer">
+                รับ
+            </button>
+        `;
+        list.appendChild(row);
+    });
+    dropdown.appendChild(list);
+}
+
+const viewHome = document.getElementById('view-home');
+const viewAppDetail = document.getElementById('view-app-detail');
+const viewProfile = document.getElementById('view-profile');
+const viewManageApps = document.getElementById('view-manage-apps');
+const viewLegal = document.getElementById('view-legal');
+let currentApp = { title: '', icon: '', size: '', apkUrl: '' };
+let currentArch = 'arm64';
+let currentHeroAppName = '';
+
+function updateActiveNavigation(viewName) {
+    const map = {
+        home: 'dock-home',
+        profile: 'dock-profile',
+        manage: 'dock-updates',
+    };
+    ['dock-home', 'dock-search', 'dock-updates', 'dock-profile'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (map[viewName] === id) {
+            el.className = 'relative flex flex-col items-center justify-center w-16 h-12 text-emerald-700 dark:text-emerald-400 cursor-pointer';
+        } else {
+            el.className = 'relative flex flex-col items-center justify-center w-16 h-12 text-slate-500 dark:text-zinc-400 cursor-pointer';
+        }
+    });
+}
+
+function transitionToView(targetEl) {
+    const allViews = [viewHome, viewAppDetail, viewProfile, viewManageApps, viewLegal].filter(Boolean);
+    allViews.forEach(v => {
+        if (v !== targetEl) {
+            v.classList.add('opacity-0');
+        }
+    });
+
+    setTimeout(() => {
+        allViews.forEach(v => {
+            if (v !== targetEl) {
+                v.classList.add('hidden');
+                v.classList.remove('block');
+            }
+        });
+        if (targetEl) {
+            targetEl.classList.remove('hidden');
+            targetEl.classList.add('block');
+            requestAnimationFrame(() => {
+                targetEl.classList.remove('opacity-0', 'translate-x-10', '-translate-x-10');
+            });
+        }
+    }, 180);
+}
+
+function selectArch(arch) {
+    currentArch = arch;
+    ['arm64', 'arm32', 'emu'].forEach(key => {
+        const btn = document.getElementById('arch-btn-' + key);
+        if (!btn) return;
+        if (key === arch) {
+            btn.className = 'arch-btn text-[11px] font-bold h-10 rounded-xl border-2 border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer';
+        } else {
+            btn.className = 'arch-btn text-[11px] font-semibold h-10 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 transition-colors cursor-pointer';
+        }
+    });
+    if (currentApp.downloads && currentApp.downloads[arch]) {
+        const sizeText = currentApp.downloads[arch].size || currentApp.size;
+        const btnSize = document.getElementById('btn-detail-size');
+        const detailSize = document.getElementById('detail-size');
+        if (btnSize && !currentApp.isInstalled && !currentApp.isUpdateMode) {
+            btnSize.innerText = `APK · ${sizeText}`;
+        }
+        if (detailSize) detailSize.innerText = sizeText;
+    }
+}
+
+function switchCategoryFromTop(catId) {
+    const tabs = document.querySelectorAll('#category-tabs .tab-btn');
+    const idxMap = { all: 0, apps: 1, games: 2, tools: 3 };
+    const btn = tabs[idxMap[catId] ?? 0];
+    if (viewHome && viewHome.classList.contains('hidden')) {
+        showHomePage();
+    }
+    if (btn) switchCategory(catId, btn);
+}
+
+function scrollToStoreCatalog() {
+    if (currentHeroAppName) {
+        openAppDetail(currentHeroAppName);
+        return;
+    }
+    const target = document.getElementById('categories-container');
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function scrollToSection(sectionId) {
+    const target = document.getElementById(sectionId);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function hydrateHeroSpotlight() {
+    const approved = (window.appDatabase || []).filter(app => app.status === 'approved');
+    if (!approved.length) return;
+
+    const featured = [...approved].sort((a, b) => {
+        const scoreA = typeof a.aiRankScore === 'number' && a.aiRankScore > 0 ? a.aiRankScore : ((a.downloadCount || 0) + parseFloat(a.rating || 0) * 100);
+        const scoreB = typeof b.aiRankScore === 'number' && b.aiRankScore > 0 ? b.aiRankScore : ((b.downloadCount || 0) + parseFloat(b.rating || 0) * 100);
+        return scoreB - scoreA;
+    })[0];
+
+    if (!featured) return;
+    currentHeroAppName = featured.name || '';
+
+    const kickerEl = document.getElementById('hero-spotlight-kicker');
+    const titleEl = document.getElementById('hero-spotlight-title');
+    const descEl = document.getElementById('hero-spotlight-desc');
+    const ctaEl = document.getElementById('hero-spotlight-cta');
+    const installBtn = document.getElementById('hero-spotlight-install');
+
+    if (kickerEl) kickerEl.textContent = `แนะนำประจำวัน · ${featured.developer || 'SHENALL CURATED'}`;
+    if (titleEl) titleEl.textContent = featured.name || 'Shenall Featured App';
+    if (descEl) descEl.textContent = featured.description || `ดาวน์โหลด ${featured.name} เวอร์ชันล่าสุด (${featured.size || 'พร้อมติดตั้ง'}) ผ่านการสแกนปลอดภัยจาก Shenall AI`;
+    if (ctaEl) {
+        ctaEl.innerHTML = `<span>ดูรายละเอียด</span><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path></svg>`;
+    }
+    if (installBtn) {
+        installBtn.classList.remove('hidden');
+        installBtn.textContent = `รับเลย (${featured.size || 'APK'})`;
+    }
+}
+
+function openHeroQuickInstall() {
+    if (currentHeroAppName) quickInstallFromCard(currentHeroAppName);
+}
+
+function quickInstallFromCard(appName) {
+    const app = (window.appDatabase || []).find(a => a.name === appName);
+    if (!app) {
+        openAppDetail(appName);
+        return;
+    }
+
+    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    const installedApp = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
+    const isInstalled = Boolean(installedApp);
+    const isUpdate = Boolean(installedApp && app.version && installedApp.version && app.version !== installedApp.version);
+
+    const downloadSize = app.downloads ? (app.downloads.arm64?.size || app.size) : (app.size || '0 MB');
+    const downloadUrl = app.downloads ? (app.downloads.arm64?.url || app.apkUrl) : (app.apkUrl || '');
+
+    currentApp = {
+        id: app.id || '',
+        title: app.name,
+        name: app.name,
+        package: app.package || '',
+        icon: app.iconUrl || app.icon || '📱',
+        iconUrl: app.iconUrl || '',
+        bgClass: app.bgClass || getIconBg(app.name || ''),
+        size: downloadSize,
+        apkUrl: downloadUrl,
+        downloads: app.downloads || null,
+        patch: app.patch || null,
+        isUpdateMode: isUpdate,
+        isInstalled: isInstalled,
+        version: app.version || '1.0.0',
+        downloadsCount: app.downloadCount || 0,
+    };
+    startDownloadFlow();
+}
+
+function switchCategory(catId, btnElement) {
+    document.querySelectorAll('#category-tabs .tab-btn').forEach(tab => {
+        tab.className = 'tab-btn h-10 px-4 sm:px-5 rounded-xl text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-all';
+    });
+    if (btnElement) {
+        btnElement.className = 'tab-btn h-10 px-4 sm:px-5 rounded-xl bg-white dark:bg-zinc-800 text-slate-950 dark:text-white text-xs sm:text-sm font-bold shadow-xs whitespace-nowrap shrink-0 cursor-pointer transition-all';
+    }
+
+    ['all', 'apps', 'games', 'tools'].forEach(key => {
+        const navBtn = document.getElementById('top-nav-' + key);
+        if (!navBtn) return;
+        navBtn.className = key === catId
+            ? 'whitespace-nowrap shrink-0 text-slate-950 dark:text-white transition-colors font-bold'
+            : 'whitespace-nowrap shrink-0 text-slate-500 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white transition-colors font-semibold';
+    });
+
+    const titleEl = document.getElementById('category-title');
+    const headerEl = document.getElementById('category-header');
+    if (titleEl && headerEl) {
+        if (catId === 'all') {
+            headerEl.classList.add('hidden');
+        } else {
+            headerEl.classList.remove('hidden');
+            if (catId === 'apps') titleEl.innerText = 'แอปพลิเคชันทั้งหมด';
+            else if (catId === 'games') titleEl.innerText = 'เกมทั้งหมด';
+            else if (catId === 'tools') titleEl.innerText = 'เครื่องมือทั้งหมด';
+        }
+    }
+
+    renderApps(catId);
+}
+
+// App Card (iOS Atelier horizontal row-card with 1-tap action CTA & zero static pills)
+function createAppCardHtml(app, extraClass = '') {
+    const safeName = escapeHtml(app.name || 'Unknown');
+    const safeDev = escapeHtml(app.developer || 'Unknown');
+    const safeSize = escapeHtml(app.size || '0 MB');
+    const safeRating = escapeHtml(app.rating || '0.0');
+    const jsName = (app.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const fallbackEmoji = escapeHtml(app.icon || '📱');
+    const displayIcon = isImageSrc(app.iconUrl)
+        ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
+        : fallbackEmoji;
+
+    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    const inst = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
+    let ctaLabel = 'รับ';
+    if (inst) {
+        ctaLabel = (app.version && inst.version && app.version !== inst.version) ? 'อัปเดต' : 'เปิด';
+    }
+
+    return `
+        <div onclick="openAppDetail('${jsName}')" class="rounded-[24px] shenall-surface p-3.5 sm:p-4 flex items-center gap-3.5 shenall-press cursor-pointer hover:border-emerald-500/35 ${extraClass}">
+            <div class="w-16 h-16 ${escapeHtml(app.bgClass || getIconBg(app.name || ''))} squircle flex items-center justify-center overflow-hidden text-3xl text-white shrink-0">
+                ${displayIcon}
+            </div>
+            <div class="flex-1 min-w-0">
+                <h4 class="font-bold text-slate-950 dark:text-white text-sm truncate">${safeName}</h4>
+                <p class="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">${safeDev}</p>
+                <div class="text-[11px] font-semibold text-slate-400 dark:text-zinc-500 mt-1 tabular-nums">${safeSize} · ★ ${safeRating}</div>
+            </div>
+            <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="h-8 px-4 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors shrink-0 cursor-pointer whitespace-nowrap">
+                ${ctaLabel}
+            </button>
+        </div>
+    `;
+}
+
+// New Releases Portrait Gallery Card
+function createNewReleaseCardHtml(app) {
+    const safeName = escapeHtml(app.name || 'Unknown');
+    const safeDev = escapeHtml(app.developer || 'Unknown');
+    const safeSize = escapeHtml(app.size || '0 MB');
+    const safeRating = escapeHtml(app.rating || '0.0');
+    const jsName = (app.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const fallbackEmoji = escapeHtml(app.icon || '📱');
+    const displayIcon = isImageSrc(app.iconUrl)
+        ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
+        : fallbackEmoji;
+
+    return `
+        <div onclick="openAppDetail('${jsName}')" class="w-40 sm:w-44 shrink-0 snap-start rounded-[24px] shenall-surface p-4 flex flex-col items-center text-center shenall-press cursor-pointer hover:border-emerald-500/35">
+            <div class="w-20 h-20 ${escapeHtml(app.bgClass || getIconBg(app.name || ''))} squircle flex items-center justify-center overflow-hidden text-4xl text-white mb-3 shrink-0">
+                ${displayIcon}
+            </div>
+            <h4 class="font-bold text-slate-950 dark:text-white text-sm truncate w-full">${safeName}</h4>
+            <p class="text-xs text-slate-500 dark:text-zinc-400 truncate w-full mt-0.5">${safeDev}</p>
+            <div class="text-[11px] font-semibold text-slate-400 dark:text-zinc-500 mt-1.5 mb-3 tabular-nums">${safeSize} · ★ ${safeRating}</div>
+            <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="w-full h-8 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors cursor-pointer">
+                รับ
+            </button>
+        </div>
+    `;
+}
+
+// Top Charts Editorial Row (1-row-per-app, tabular-nums index 01-10)
+function createTopAppCardHtml(app, rank) {
+    const safeName = escapeHtml(app.name || 'Unknown');
+    const safeDev = escapeHtml(app.developer || 'Unknown');
+    const safeRating = escapeHtml(app.rating || '0.0');
+    const safeSize = escapeHtml(app.size || '0 MB');
+    const jsName = (app.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const fallbackEmoji = escapeHtml(app.icon || '📱');
+    const displayIcon = isImageSrc(app.iconUrl)
+        ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
+        : fallbackEmoji;
+    const rankStr = String(rank).padStart(2, '0');
+
+    return `
+        <div onclick="openAppDetail('${jsName}')" class="flex items-center gap-3.5 px-4 py-3.5 hover:bg-slate-50/80 dark:hover:bg-white/[0.03] cursor-pointer transition-colors">
+            <div class="w-7 text-base font-extrabold tabular-nums ${rank <= 3 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-zinc-500'} shrink-0">${rankStr}</div>
+            <div class="w-12 h-12 ${escapeHtml(app.bgClass || getIconBg(app.name || ''))} squircle flex items-center justify-center overflow-hidden text-2xl text-white shrink-0">
+                ${displayIcon}
+            </div>
+            <div class="flex-1 min-w-0">
+                <h4 class="font-bold text-slate-950 dark:text-white text-sm truncate">${safeName}</h4>
+                <p class="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">${safeDev} · ${safeSize} · ★ ${safeRating}</p>
+            </div>
+            <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="h-8 px-4 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors shrink-0 cursor-pointer">
+                รับ
+            </button>
+        </div>
+    `;
+}
+
+// Render Apps Catalog
+function renderApps(filterCategory = 'all') {
+    const container = document.getElementById('dynamic-apps-container');
+    const headerEl = document.getElementById('category-header');
+    if (!container) return;
+    container.innerHTML = '';
+
+    let filteredApps = (window.appDatabase || []).filter(app => app.status === 'approved');
+
+    if (filterCategory !== 'all') {
+        if (headerEl) headerEl.classList.remove('hidden');
+        container.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5';
+
+        filteredApps = filteredApps.filter(app => {
+            const cat = (app.category || '').trim();
+            if (filterCategory === 'apps') return cat !== 'เกม';
+            if (filterCategory === 'games') return cat === 'เกม';
+            if (filterCategory === 'tools') return cat === 'เครื่องมือ';
+            return true;
+        });
+
+        if (filteredApps.length === 0) {
+            container.innerHTML = '<div class="col-span-full rounded-3xl shenall-surface p-10 text-center text-sm text-slate-500 dark:text-zinc-400">ยังไม่มีแอปพลิเคชันในหมวดหมู่นี้</div>';
+            return;
+        }
+
+        container.innerHTML = filteredApps.map(app => createAppCardHtml(app)).join('');
+        return;
+    }
+
+    if (headerEl) headerEl.classList.add('hidden');
+    container.className = 'flex flex-col gap-9';
+
+    if (filteredApps.length === 0) {
+        container.innerHTML = '<div class="rounded-3xl shenall-surface p-10 text-center text-sm text-slate-500 dark:text-zinc-400">ยังไม่มีแอปพลิเคชันที่พร้อมแสดงผลในขณะนี้</div>';
+        return;
+    }
+
+    const trendingApps = [...filteredApps].sort((a, b) => {
+        const scoreA = typeof a.aiRankScore === 'number' && a.aiRankScore > 0 ? a.aiRankScore : ((a.downloadCount || 0) + parseFloat(a.rating || 0) * 100);
+        const scoreB = typeof b.aiRankScore === 'number' && b.aiRankScore > 0 ? b.aiRankScore : ((b.downloadCount || 0) + parseFloat(b.rating || 0) * 100);
+        return scoreB - scoreA;
+    }).slice(0, 6);
+
+    const newApps = [...filteredApps].sort((a, b) => {
+        const dateA = parseAppDate(a.timestamp);
+        const dateB = parseAppDate(b.timestamp);
+        return (dateB ? dateB.getTime() : 0) - (dateA ? dateA.getTime() : 0);
+    }).slice(0, 8);
+
+    const topApps = [...filteredApps].sort((a, b) => {
+        const rankA = typeof a.aiTrendingRank === 'number' && a.aiTrendingRank > 0 ? a.aiTrendingRank : 99999;
+        const rankB = typeof b.aiTrendingRank === 'number' && b.aiTrendingRank > 0 ? b.aiTrendingRank : 99999;
+        if (rankA !== rankB) return rankA - rankB;
+        return parseFloat(b.rating || 0) - parseFloat(a.rating || 0);
+    }).slice(0, 10);
+
+    const trendingHtml = `
+        <section id="section-trending">
+            <div class="flex items-baseline justify-between mb-3.5">
+                <div>
+                    <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 dark:text-white">แอปและเกมยอดฮิต</h2>
+                    <p class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">คัดตามยอดดาวน์โหลดและความนิยมล่าสุด</p>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                ${trendingApps.map(app => createAppCardHtml(app)).join('')}
+            </div>
+        </section>
+    `;
+
+    const newHtml = `
+        <section id="section-new">
+            <div class="flex items-baseline justify-between mb-3.5">
+                <div>
+                    <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 dark:text-white">เปิดตัวมาใหม่</h2>
+                    <p class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">อัปโหลดและผ่านการตรวจสอบจากผู้พัฒนาล่าสุด</p>
+                </div>
+            </div>
+            <div class="flex gap-3.5 overflow-x-auto hide-scrollbar pb-2 snap-x">
+                ${newApps.map(app => createNewReleaseCardHtml(app)).join('')}
+            </div>
+        </section>
+    `;
+
+    const topHtml = `
+        <section id="section-top-charts">
+            <div class="flex items-baseline justify-between mb-3.5">
+                <div>
+                    <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 dark:text-white">อันดับยอดนิยม (Top 10)</h2>
+                    <p class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">จัดอันดับตามความพึงพอใจและคะแนนรีวิว</p>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div class="rounded-[24px] shenall-surface overflow-hidden divide-y divide-slate-900/[0.06] dark:divide-white/[0.07]">
+                    ${topApps.slice(0, 5).map((app, idx) => createTopAppCardHtml(app, idx + 1)).join('')}
+                </div>
+                ${topApps.length > 5 ? `
+                <div class="rounded-[24px] shenall-surface overflow-hidden divide-y divide-slate-900/[0.06] dark:divide-white/[0.07]">
+                    ${topApps.slice(5, 10).map((app, idx) => createTopAppCardHtml(app, idx + 6)).join('')}
+                </div>` : ''}
+            </div>
+        </section>
+    `;
+
+    container.innerHTML = trendingHtml + newHtml + topHtml;
+}
+
+function showHomePage(preventPushState = false) {
+    if (!preventPushState) {
+        const newUrl = new URL(window.location);
+        if (newUrl.searchParams.has('id')) {
+            newUrl.searchParams.delete('id');
+            window.history.pushState({ view: 'home' }, document.title, newUrl);
+        }
+    }
+
+    document.title = 'Shenall Store — แอปสโตร์ยุคใหม่';
+    updateMetaTags(null);
+    updateActiveNavigation('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    transitionToView(viewHome);
+}
+
+function showProfilePage(preventPushState = false) {
+    if (!preventPushState) {
+        const newUrl = new URL(window.location);
+        if (newUrl.searchParams.has('id')) {
+            newUrl.searchParams.delete('id');
+            window.history.pushState({ view: 'profile' }, document.title, newUrl);
+        }
+    }
+
+    updateActiveNavigation('profile');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    transitionToView(viewProfile);
+}
+
+function showManageAppsPage(tab = 'installed', preventPushState = false) {
+    if (!preventPushState) {
+        const newUrl = new URL(window.location);
+        if (newUrl.searchParams.has('id')) {
+            newUrl.searchParams.delete('id');
+            window.history.pushState({ view: 'manage', tab: tab }, document.title, newUrl);
+        }
+    }
+
+    updateActiveNavigation('manage');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    switchManageTab(tab);
+    transitionToView(viewManageApps);
+}
+
+function showLegalPage(type, preventPushState = false) {
+    if (!preventPushState) {
+        const newUrl = new URL(window.location);
+        if (newUrl.searchParams.has('id')) {
+            newUrl.searchParams.delete('id');
+            window.history.pushState({ view: 'legal', type: type }, document.title, newUrl);
+        }
+    }
+
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const titleEl = document.getElementById('legal-title');
+    const contentEl = document.getElementById('legal-content');
+
+    if (type === 'rules') {
+        titleEl.innerText = 'กฎมาตรฐาน & บทลงโทษ';
+        contentEl.innerHTML = '<div class="text-center text-xs text-slate-400 py-6">กำลังโหลดกฎมาตรฐานและบทลงโทษ...</div>';
+        fetch('/api/rules')
+            .then(r => r.json())
+            .then(data => {
+                const rules = Array.isArray(data.rules) ? data.rules : [];
+                const penalties = Array.isArray(data.penalties) ? data.penalties : [];
+                const sevColor = (sev) => {
+                    if (sev === 'critical') return 'text-rose-600 dark:text-rose-400';
+                    if (sev === 'high') return 'text-orange-600 dark:text-orange-400';
+                    return 'text-amber-600 dark:text-amber-400';
+                };
+                contentEl.innerHTML = `
+                    <div class="bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-500/20 rounded-2xl p-3.5 text-xs text-emerald-800 dark:text-emerald-300 mb-3">
+                        กฎมาตรฐานสำหรับเว็บไซต์และแอปบน Shenall Store ตรวจสอบโดยระบบอัตโนมัติและทีมงาน
+                    </div>
+                    <h4 class="font-extrabold text-slate-950 dark:text-white text-sm">กฎมาตรฐาน 6 ข้อ (เว็บ & แอป)</h4>
+                    <div class="space-y-2.5">
+                        ${rules.map(r => `
+                            <div class="p-3.5 rounded-2xl border border-slate-200/70 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-900/60">
+                                <div class="flex items-center justify-between gap-2 mb-1">
+                                    <span class="font-bold text-xs text-slate-950 dark:text-white">${escapeHtml(r.code)}: ${escapeHtml(r.title)}</span>
+                                    <span class="text-[11px] font-bold uppercase ${sevColor(r.severity)}">${escapeHtml(r.severity)}</span>
+                                </div>
+                                <p class="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">${escapeHtml(r.detail)}</p>
+                            </div>
+                        `).join('')}
+                    </div>
+                    <h4 class="font-extrabold text-slate-950 dark:text-white text-sm pt-3">บทลงโทษผู้สร้างเมื่อกระทำผิด (4 ระดับ)</h4>
+                    <div class="space-y-2.5">
+                        ${penalties.map(p => `
+                            <div class="p-3.5 rounded-2xl border border-rose-200/70 dark:border-rose-500/20 bg-rose-50/60 dark:bg-rose-950/30">
+                                <div class="font-bold text-xs text-rose-700 dark:text-rose-400 mb-1">${escapeHtml(p.level)}</div>
+                                <div class="text-xs text-slate-700 dark:text-zinc-300"><strong>กรณีความผิด:</strong> ${escapeHtml(p.triggers)}</div>
+                                <div class="text-xs text-rose-600 dark:text-rose-400 mt-0.5"><strong>บทลงโทษ:</strong> ${escapeHtml(p.action)}</div>
+                            </div>
+                        `).join('')}
+                    </div>
+                `;
+            })
+            .catch(() => {
+                contentEl.innerHTML = '<div class="text-center text-xs text-rose-500 py-6">ไม่สามารถโหลดข้อมูลกฎมาตรฐานได้</div>';
+            });
+    } else if (type === 'terms') {
+        titleEl.innerText = 'ข้อกำหนดการใช้งาน';
+        contentEl.innerHTML = `
+            <h4 class="font-bold text-slate-950 dark:text-white">1. การยอมรับข้อตกลง</h4>
+            <p>การใช้งาน Shenall Store หมายความว่าคุณยอมรับข้อกำหนดและเงื่อนไขทั้งหมดที่ระบุไว้ในหน้านี้ หากคุณไม่เห็นด้วย กรุณางดใช้งานแอปพลิเคชันของเรา</p>
+            <h4 class="font-bold text-slate-950 dark:text-white">2. การอนุญาตให้ใช้งาน</h4>
+            <p>ซอฟต์แวร์และเนื้อหาทั้งหมดในสโตร์อยู่ภายใต้ลิขสิทธิ์ของผู้พัฒนาแต่ละราย Shenall ทำหน้าที่เป็นเพียงสื่อกลางในการแจกจ่ายเท่านั้น</p>
+            <h4 class="font-bold text-slate-950 dark:text-white">3. ความรับผิดชอบของผู้ใช้</h4>
+            <p>ผู้ใช้ต้องไม่ใช้สโตร์เพื่ออัปโหลด หรือเผยแพร่เนื้อหาที่ผิดกฎหมาย ละเมิดลิขสิทธิ์ หรือสร้างความเสียหายต่อระบบ</p>
+            <h4 class="font-bold text-slate-950 dark:text-white">4. การปฏิเสธความรับผิด</h4>
+            <p>Shenall พยายามตรวจสอบแอปอย่างดีที่สุด แต่เราไม่รับประกันความสมบูรณ์แบบปราศจากข้อผิดพลาด 100%</p>
+        `;
+    } else {
+        titleEl.innerText = 'นโยบายความเป็นส่วนตัว';
+        contentEl.innerHTML = `
+            <h4 class="font-bold text-slate-950 dark:text-white">1. ข้อมูลที่เรารวบรวม</h4>
+            <p>เราอาจเก็บรวบรวมข้อมูลอุปกรณ์ของคุณ เช่น IP Address, รุ่นสมาร์ทโฟน, และเวอร์ชัน OS เพื่อปรับปรุงประสบการณ์การดาวน์โหลดแอป</p>
+            <h4 class="font-bold text-slate-950 dark:text-white">2. การใช้ข้อมูลของคุณ</h4>
+            <p>ข้อมูลที่เก็บรวบรวมจะถูกนำมาใช้เพื่อ:<br>- แนะนำแอปที่ตรงกับความสนใจของคุณ<br>- ตรวจสอบและป้องกันความปลอดภัยในการติดตั้ง</p>
+            <h4 class="font-bold text-slate-950 dark:text-white">3. การเปิดเผยข้อมูลให้บุคคลที่สาม</h4>
+            <p>เราจะไม่ขายหรือแชร์ข้อมูลส่วนตัวของคุณให้กับบุคคลภายนอก ยกเว้นกรณีที่ได้รับคำสั่งทางกฎหมาย</p>
+            <h4 class="font-bold text-slate-950 dark:text-white">4. ความปลอดภัยของข้อมูล</h4>
+            <p>ข้อมูลทั้งหมดของคุณจะถูกเข้ารหัสผ่านโปรโตคอลความปลอดภัยระดับสูงสุด</p>
+        `;
+    }
+
+    updateActiveNavigation('');
+    transitionToView(viewLegal);
+}
+
+function showToast(message) {
+    const toast = document.getElementById('toastNotification');
+    toast.innerText = message;
+    toast.classList.remove('opacity-0');
+    
+    setTimeout(() => {
+        toast.classList.add('opacity-0');
+    }, 2500);
+}
+
+function loadSettings() {
+    // โหลดภาษา
+    const lang = localStorage.getItem('shenall_language') || 'ไทย';
+    selectLanguage(lang, true);
+    applyLanguageTranslation(lang);
+
+    // โหลดและปรับโหมดกลางคืน
+    const isDark = localStorage.getItem('shenall_darkmode') === 'true';
+    const darkCheckbox = document.getElementById('setting-darkmode');
+    if (darkCheckbox) darkCheckbox.checked = isDark;
+    applyDarkMode(isDark);
+
+    // โหลดการแจ้งเตือน
+    const notifEnabled = localStorage.getItem('shenall_notifications') !== 'false';
+    const notifCheckbox = document.getElementById('setting-notifications');
+    if (notifCheckbox) notifCheckbox.checked = notifEnabled;
+}
+
+function toggleNotifications(checkbox) {
+    localStorage.setItem('shenall_notifications', checkbox.checked);
+    showToast(checkbox.checked ? 'เปิดการแจ้งเตือนสโตร์แล้ว' : 'ปิดการแจ้งเตือนสโตร์แล้ว');
+}
+
+function toggleDarkModeSetting(checkbox) {
+    localStorage.setItem('shenall_darkmode', checkbox.checked);
+    applyDarkMode(checkbox.checked);
+    if (checkbox.checked) {
+        showToast("เปิดใช้งานโหมดกลางคืน (Dark Mode) แล้ว");
+    } else {
+        showToast("ปิดโหมดกลางคืน กลับสู่โหมดสว่าง แล้ว");
+    }
+}
+
+function applyDarkMode(isDark) {
+    const legacyStyle = document.getElementById('dark-mode-style');
+    if (legacyStyle) legacyStyle.remove();
+    document.documentElement.classList.toggle('dark', Boolean(isDark));
+}
+
+function openLanguageModal() {
+    const modal = document.getElementById('languageModal');
+    const content = document.getElementById('languageModalContent');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    setTimeout(() => {
+        modal.classList.remove('opacity-0');
+        content.classList.remove('translate-y-10');
+    }, 10);
+}
+
+function closeLanguageModal() {
+    const modal = document.getElementById('languageModal');
+    const content = document.getElementById('languageModalContent');
+    modal.classList.add('opacity-0');
+    content.classList.add('translate-y-10');
+    setTimeout(() => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }, 300);
+}
+
+function selectLanguage(lang, silent = false) {
+    const currentLangText = document.getElementById('current-language-text');
+    if (currentLangText) currentLangText.innerText = lang;
+    localStorage.setItem('shenall_language', lang);
+
+    const langs = ['th', 'en', 'zh'];
+    const langMap = { 'ไทย': 'th', 'English': 'en', 'จีน': 'zh' };
+    const selected = langMap[lang];
+
+    langs.forEach(l => {
+        const el = document.getElementById('lang-' + l);
+        if (!el) return;
+        const span = el.querySelector('span');
+        const svg = el.querySelector('svg');
+
+        if (l === selected) {
+            el.className = 'flex justify-between items-center p-4 rounded-2xl border border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 cursor-pointer transition-colors';
+            if (span) span.className = 'font-bold text-emerald-700 dark:text-emerald-300';
+            if (svg) svg.className = 'w-5 h-5 text-emerald-600';
+        } else {
+            el.className = 'flex justify-between items-center p-4 rounded-2xl border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800 cursor-pointer transition-colors';
+            if (span) span.className = 'font-bold text-slate-700 dark:text-zinc-200';
+            if (svg) svg.className = 'w-5 h-5 text-slate-300 hidden';
+        }
+    });
+
+    applyLanguageTranslation(lang);
+
+    if (!silent) {
+        setTimeout(() => {
+            closeLanguageModal();
+            showToast('เปลี่ยนภาษาเป็น ' + lang + ' เรียบร้อยแล้ว');
+        }, 200);
+    }
+}
+
+function applyLanguageTranslation(lang) {
+    const dict = {
+        'ไทย': { all: 'ทั้งหมด', apps: 'แอปพลิเคชัน', games: 'เกม', tools: 'เครื่องมือ', search: 'ค้นหาแอป, เกม หรือค่ายผู้พัฒนา...' },
+        'English': { all: 'All', apps: 'Apps', games: 'Games', tools: 'Tools', search: 'Search apps, games, studios...' },
+        'จีน': { all: '全部', apps: '应用', games: '游戏', tools: '工具', search: '搜索应用、游戏、开发者...' }
+    };
+    const t = dict[lang] || dict['ไทย'];
+
+    const tabs = document.querySelectorAll('#category-tabs button');
+    if (tabs.length >= 4) {
+        tabs[0].innerText = t.all;
+        tabs[1].innerText = t.apps;
+        tabs[2].innerText = t.games;
+        tabs[3].innerText = t.tools;
+    }
+
+    const searchInput = document.getElementById('mobileSearchInput');
+    if (searchInput) searchInput.placeholder = t.search;
+}
+
+// 🌟 อัปเดต Meta Tags สำหรับ SEO (ทำงานฝั่ง Client)
+function updateMetaTags(app) {
+    if (!app) {
+        document.title = 'Shenall Store';
+        return;
+    }
+    
+    document.title = `${app.name} - Shenall Store`;
+    
+    const updateTag = (property, content) => {
+        if (!content) return;
+        let tag = document.querySelector(`meta[property="${property}"]`);
+        if (!tag) {
+            tag = document.createElement('meta');
+            tag.setAttribute('property', property);
+            document.head.appendChild(tag);
+        }
+        tag.setAttribute('content', content);
+    };
+
+    updateTag('og:title', `${app.name} - Shenall Store`);
+    updateTag('og:description', app.description || `ดาวน์โหลดแอป ${app.name} บน Shenall Store`);
+    updateTag('og:image', app.iconUrl || '');
+}
+
+// 🌟 ฟังก์ชันแปลงตัวเลขให้ดูสวยงาม (เช่น 1500 -> 1.5K, 2000000 -> 2M)
+function formatNumber(num) {
+    if (num >= 1000000) return (num / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (num >= 1000) return (num / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+    return num.toString();
+}
+
+// 🌟 ฟังก์ชันแปลงวันที่ให้รองรับทั้ง Firestore Timestamp และ String
+function parseAppDate(timestamp) {
+    if (!timestamp) return null;
+    if (timestamp._seconds !== undefined) return new Date(timestamp._seconds * 1000);
+    if (timestamp.seconds !== undefined) return new Date(timestamp.seconds * 1000);
+    const d = new Date(timestamp);
+    return isNaN(d.getTime()) ? null : d;
+}
+
+// 🌟 ระบบเปิดหน้ารายละเอียด ที่รองรับทั้งข้อมูลใหม่และเก่า (Fallback)
+function openAppDetail(title, fallbackIcon, fallbackSize, fallbackDev, fallbackDesc, fallbackRating, fallbackApk, preventPushState = false) {
+    const app = window.appDatabase.find(a => a.name === title) || {};
+    
+    const titleText = app.name || title;
+    const iconSrc = app.iconUrl || app.icon || fallbackIcon || '📱';
+    const sizeText = app.size || fallbackSize || '0 MB';
+    const devText = app.developer || fallbackDev || 'Unknown';
+    const descText = app.description || fallbackDesc || '';
+    const ratingText = app.rating || fallbackRating || '0.0';
+    const apkUrlText = app.apkUrl || fallbackApk || '';
+    const bgClass = app.bgClass || getIconBg(titleText);
+
+    // 🌟 ดึงยอดดาวน์โหลดตั้งต้นและเช็คว่าเครื่องนี้กดดาวน์โหลดหรือยัง (เพิ่มความสมจริง)
+    let baseDownloads = app.downloadCount || (Math.floor(titleText.length * 153) + 1000); 
+    let hasDownloadedLocally = localStorage.getItem('shenall_downloaded_' + (app.package || titleText)) === 'true';
+
+    // 🌟 เปลี่ยน URL ให้เป็นลิงก์แบบยาว (Package_AppName_Dev)
+    if (!preventPushState) {
+        const idToUse = generateAppId(app);
+        const newUrl = new URL(window.location);
+        if (newUrl.searchParams.get('id') !== idToUse) {
+            // ลบ ID เก่าออกก่อน ถ้ามี
+            if (newUrl.searchParams.has('id')) newUrl.searchParams.delete('id');
+            newUrl.searchParams.set('id', idToUse);
+            window.history.pushState({ view: 'appDetail', id: idToUse }, document.title, newUrl);
+        }
+    }
+
+    // 🌟 อัปเดต Title และ SEO ฝั่ง Client
+    updateMetaTags(app);
+
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    
+    document.getElementById('detail-title').innerText = titleText;
+    const fallbackDetailEmoji = escapeHtml(app.icon || fallbackIcon || '📱');
+    if (isImageSrc(iconSrc)) {
+        document.getElementById('detail-icon').innerHTML = `<img src="${escapeHtml(iconSrc)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackDetailEmoji}'">`;
+    } else {
+        document.getElementById('detail-icon').innerText = iconSrc;
+    }
+    document.getElementById('detail-icon').className = `w-20 h-20 sm:w-24 sm:h-24 squircle flex items-center justify-center overflow-hidden text-4xl sm:text-5xl text-white shrink-0 lg:mb-4 ${bgClass}`;
+    document.getElementById('detail-size').innerText = sizeText;
+    document.getElementById('detail-dev').innerText = devText;
+    document.getElementById('detail-desc').innerText = descText;
+    document.getElementById('btn-detail-size').innerText = `APK · ${sizeText}`;
+
+    document.getElementById('tech-package').innerText = app.package || 'com.shenall.app';
+
+    document.getElementById('tech-version').innerText = app.version || '1.0.0';
+    document.getElementById('tech-android').innerText = app.androidVersion || '8.0 ขึ้นไป';
+
+    const parsedDate = parseAppDate(app.timestamp);
+    const dateStr = parsedDate ? parsedDate.toLocaleDateString('th-TH', {year:'numeric', month:'short', day:'numeric'}) : 'เพิ่งอัปเดต';
+    document.getElementById('tech-updated').innerText = dateStr;
+
+    document.getElementById('detail-rating').innerHTML = `${escapeHtml(ratingText)} <span class="text-amber-500 text-xs">★</span>`;
+    if (hasDownloadedLocally) baseDownloads += 1;
+    document.getElementById('detail-downloads').innerText = formatNumber(baseDownloads) + '+';
+
+    let installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    let installedApp = installed.find(a => a.package === app.package || a.title === titleText || a.name === titleText);
+
+    let isUpdate = false;
+    let isInstalled = false;
+    let downloadSize = app.downloads ? (app.downloads.arm64?.size || app.size) : sizeText;
+    let downloadUrl = app.downloads ? (app.downloads.arm64?.url || app.apkUrl) : apkUrlText;
+
+    if (installedApp) {
+        isInstalled = true;
+        if (app.version && installedApp.version && app.version !== installedApp.version) {
+            isUpdate = true;
+        }
+    }
+
+    currentApp = {
+        id: app.id || '',
+        title: titleText,
+        name: titleText,
+        package: app.package || '',
+        icon: iconSrc,
+        iconUrl: app.iconUrl || '',
+        bgClass: bgClass,
+        size: downloadSize,
+        apkUrl: downloadUrl,
+        downloads: app.downloads || null,
+        patch: app.patch || null,
+        isUpdateMode: isUpdate,
+        isInstalled: isInstalled,
+        version: app.version || '1.0.0',
+        downloadsCount: baseDownloads
+    };
+
+    const archContainer = document.getElementById('arch-selector-container');
+    if (app.downloads) {
+        archContainer.classList.remove('hidden');
+        selectArch('arm64');
+    } else {
+        archContainer.classList.add('hidden');
+    }
+
+    const mediaGallery = document.getElementById('detail-media-gallery');
+    mediaGallery.innerHTML = '';
+
+    if (app.videoUrl) {
+        const videoItem = document.createElement('div');
+        videoItem.className = 'relative shrink-0 w-72 h-40 bg-zinc-950 rounded-2xl overflow-hidden snap-center border border-slate-900/10 dark:border-white/10 flex items-center justify-center';
+        videoItem.innerHTML = `<video src="${escapeHtml(app.videoUrl)}" controls class="w-full h-full object-cover"></video>`;
+        mediaGallery.appendChild(videoItem);
+    }
+
+    if (app.screenshotUrls && app.screenshotUrls.length > 0) {
+        app.screenshotUrls.forEach((url, i) => {
+            const imgItem = document.createElement('div');
+            imgItem.className = 'relative shrink-0 w-72 h-40 bg-gradient-to-br from-slate-800 to-emerald-950 rounded-2xl overflow-hidden snap-center border border-slate-900/10 dark:border-white/10';
+            imgItem.innerHTML = `<img src="${escapeHtml(url)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-full object-cover" alt="Screenshot ${i + 1}">`;
+            mediaGallery.appendChild(imgItem);
+        });
+    } else if (!app.videoUrl) {
+        ['/src/assets/images/shenall_hero_spotlight_1797489201652.jpg', '/src/assets/images/shenall_app_showcase_1797489204105.jpg'].forEach((url, i) => {
+            const imgItem = document.createElement('div');
+            imgItem.className = 'relative shrink-0 w-72 h-40 bg-gradient-to-br from-slate-900 to-emerald-950 rounded-2xl overflow-hidden snap-center border border-slate-900/10 dark:border-white/10';
+            imgItem.innerHTML = `<img src="${url}" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-full object-cover" alt="App Preview ${i + 1}">`;
+            mediaGallery.appendChild(imgItem);
+        });
+    }
+
+    loadReviews(titleText);
+
+    const btnText = document.getElementById('btn-detail-text');
+    const btnSize = document.getElementById('btn-detail-size');
+
+    if (isUpdate) {
+        btnText.innerText = 'อัปเดตแอปพลิเคชัน';
+        btnSize.innerText = app.patch ? `Delta Patch · ${app.patch.size} (ลดขนาด 95%)` : `APK · ${downloadSize}`;
+    } else if (isInstalled) {
+        btnText.innerText = 'เปิดแอปพลิเคชัน';
+        btnSize.innerText = 'ติดตั้งบนอุปกรณ์แล้ว';
+    } else {
+        btnText.innerText = 'ติดตั้งแอปพลิเคชัน';
+        btnSize.innerText = `APK · ${downloadSize}`;
+    }
+
+    updateActiveNavigation('');
+    transitionToView(viewAppDetail);
+}
+
+function getIconBg(title) {
+    if(title.includes('Space') || title.includes('File')) return 'bg-linear-to-br from-blue-500 to-purple-600';
+    if(title.includes('Ninja') || title.includes('Cyber') || title.includes('Video') || title.includes('Antivirus')) return 'bg-linear-to-br from-gray-700 to-red-600';
+    if(title.includes('VPN') || title.includes('FitLife') || title.includes('Battery')) return 'bg-linear-to-br from-green-400 to-teal-500';
+    if(title.includes('Chat') || title.includes('Pay')) return 'bg-linear-to-br from-pink-500 to-orange-400';
+    if(title.includes('Farm') || title.includes('Cleaner')) return 'bg-linear-to-br from-yellow-400 to-orange-500';
+    return 'bg-linear-to-br from-indigo-500 to-purple-500';
+}
+
+const modal = document.getElementById('shenallModal');
+const modalContent = document.getElementById('modalContent');
+let downloadInterval;
+
+function startDownloadFlow(titleOverride = null, sizeOverride = null) {
+    const userStr = localStorage.getItem('shenall_user');
+    if (!userStr) {
+        showMobileAlert('แจ้งเตือน', 'กรุณาเข้าสู่ระบบก่อนทำการดาวน์โหลดและติดตั้งแอปพลิเคชัน');
+        showProfilePage();
+        return;
+    }
+
+    if (currentApp.isInstalled && !currentApp.isUpdateMode && !titleOverride) {
+        if (ShenallBridge.isAndroidApp() && currentApp.package && ShenallBridge.launchApp(currentApp.package)) {
+            return;
+        }
+        showToast('เปิดแอปพลิเคชัน ' + currentApp.title + '...');
+        return;
+    }
+
+    const isUpdate = currentApp.isUpdateMode && !titleOverride;
+    let finalUrl = currentApp.apkUrl;
+    let finalSize = currentApp.size;
+    let isDelta = false;
+
+    if (currentApp.downloads && currentApp.downloads[currentArch]) {
+        finalUrl = currentApp.downloads[currentArch].url;
+        finalSize = currentApp.downloads[currentArch].size;
+    }
+
+    if (isUpdate && currentApp.patch) {
+        finalUrl = currentApp.patch.url;
+        finalSize = currentApp.patch.size;
+        isDelta = true;
+    }
+
+    const appTitle = titleOverride || currentApp.title;
+    const appSize = sizeOverride || finalSize;
+    const appIcon = currentApp.iconUrl || currentApp.icon || '📦';
+
+    currentApp.fullApkUrl = currentApp.apkUrl;
+    currentApp.finalDownloadUrl = finalUrl;
+
+    document.getElementById('modal-app-title').innerText = appTitle;
+    document.getElementById('modal-app-size').innerText = `${isDelta ? 'Delta Patch (ลดขนาด)' : 'APK'} · ${appSize}`;
+
+    const modalIconEl = document.getElementById('modal-app-icon');
+    const modalFallbackEmoji = escapeHtml(!isImageSrc(currentApp.icon) && currentApp.icon ? currentApp.icon : '📦');
+    if (isImageSrc(appIcon)) {
+        modalIconEl.innerHTML = `<img src="${escapeHtml(appIcon)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${modalFallbackEmoji}'">`;
+    } else {
+        modalIconEl.innerText = appIcon;
+    }
+    modalIconEl.className = `w-12 h-12 squircle flex items-center justify-center overflow-hidden text-white text-xl mr-3.5 shrink-0 ${getIconBg(appTitle)}`;
+
+    document.getElementById('stateDownloading').classList.remove('hidden');
+    document.getElementById('stateReady').classList.add('hidden');
+    document.getElementById('btnCloseModal').classList.add('hidden');
+    document.getElementById('progressBar').style.width = '0%';
+    document.getElementById('progressText').innerText = '0%';
+
+    const statusText = document.getElementById('statusText');
+    statusText.innerText = 'เชื่อมต่อเซิร์ฟเวอร์...';
+    statusText.className = 'text-xs font-bold text-emerald-600 dark:text-emerald-400 ai-scanning';
+
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    setTimeout(() => {
+        modal.classList.remove('opacity-0');
+        modalContent.classList.remove('scale-95');
+        modalContent.classList.add('scale-100');
+    }, 10);
+
+    clearInterval(downloadInterval);
+
+    // Native Android App Bridge: real APK download & system PackageInstaller
+    if (
+        ShenallBridge.isAndroidApp() &&
+        window.ShenallNative &&
+        typeof window.ShenallNative.downloadAndInstallApk === 'function' &&
+        finalUrl &&
+        !finalUrl.startsWith('#')
+    ) {
+        window.ShenallNative.downloadAndInstallApk(finalUrl, appTitle || 'ShenallApp', currentApp.package || '');
+        return;
+    }
+
+    // Standard Web Store Flow (untouched web behavior)
+    let progress = 0;
+    downloadInterval = setInterval(() => {
+        progress += Math.floor(Math.random() * 8) + 2;
+        if (progress >= 100) {
+            progress = 100;
+            clearInterval(downloadInterval);
+            setTimeout(() => {
+                document.getElementById('stateDownloading').classList.add('hidden');
+                document.getElementById('stateReady').classList.remove('hidden');
+                document.getElementById('btnCloseModal').classList.remove('hidden');
+            }, 600);
+        }
+
+        document.getElementById('progressBar').style.width = `${progress}%`;
+        document.getElementById('progressText').innerText = `${progress}%`;
+
+        if (progress > 10 && progress < 45) {
+            statusText.innerText = 'ดาวน์โหลดไฟล์ APK...';
+            statusText.classList.remove('ai-scanning');
+        } else if (progress >= 45 && progress < 80) {
+            statusText.innerText = 'Shenall AI สแกนความปลอดภัย...';
+            statusText.classList.add('ai-scanning');
+        } else if (progress >= 80 && progress < 100) {
+            statusText.innerText = 'ปลอดภัย! เตรียมแพ็กเกจ...';
+            statusText.classList.remove('ai-scanning');
+        }
+    }, 300);
+}
+
+function triggerSystemInstall() {
+    closeModal();
+    let downloadUrl = currentApp.finalDownloadUrl;
+    const isNativeApp = ShenallBridge.isAndroidApp();
+
+    if (isNativeApp && window.ShenallNative && typeof window.ShenallNative.openDownloadedApk === 'function') {
+        const opened = window.ShenallNative.openDownloadedApk();
+        if (!opened && downloadUrl && !downloadUrl.startsWith('#')) {
+            window.ShenallNative.downloadAndInstallApk(downloadUrl, currentApp.title || 'ShenallApp', currentApp.package || '');
+        }
+    } else if (currentApp.isUpdateMode && currentApp.patch && !downloadUrl.endsWith('.apk')) {
+        showMobileAlert('ดาวน์โหลดไฟล์เต็ม (Web Fallback)',
+            `เนื่องจากคุณใช้งานผ่านเว็บเบราว์เซอร์ ระบบจึงสลับไปดาวน์โหลดไฟล์ APK ตัวเต็ม (${currentApp.size}) แทน Delta Patch (${currentApp.patch.size}) เพื่อให้คุณติดตั้งได้ทันที`);
+        downloadUrl = currentApp.fullApkUrl || currentApp.apkUrl;
+        if (downloadUrl && !downloadUrl.startsWith('#')) {
+            setTimeout(() => window.open(downloadUrl, '_blank'), 1200);
+        }
+    } else {
+        showMobileAlert('เริ่มดาวน์โหลด...', 'ระบบกำลังเริ่มดาวน์โหลดไฟล์ติดตั้งของคุณ...');
+        if (downloadUrl && !downloadUrl.startsWith('#')) {
+            setTimeout(() => window.open(downloadUrl, '_blank'), 1200);
+        }
+    }
+
+    const targetKey = currentApp.id || currentApp.name || currentApp.title;
+    if (targetKey) {
+        fetch('/api/apps/' + encodeURIComponent(targetKey) + '/track-download', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ channel: isNativeApp ? 'app' : 'web' })
+        }).then(r => r.ok ? r.json() : null).then(resData => {
+            if (resData && window.appDatabase) {
+                const found = window.appDatabase.find(a => a.id === currentApp.id || a.name === currentApp.title);
+                if (found) {
+                    found.downloadCount = resData.downloadCount;
+                    found.webDownloads = resData.webDownloads;
+                    found.appDownloads = resData.appDownloads;
+                }
+            }
+        }).catch(() => {});
+    }
+
+    let installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    installed = installed.filter(a => a.package !== currentApp.package && a.title !== currentApp.title);
+    installed.unshift({
+        title: currentApp.title,
+        name: currentApp.name,
+        package: currentApp.package,
+        version: currentApp.version,
+        iconUrl: currentApp.iconUrl,
+        icon: currentApp.icon,
+        bgClass: currentApp.bgClass,
+        size: currentApp.size
+    });
+    localStorage.setItem('shenall_installed_apps', JSON.stringify(installed));
+    updateActivityBadges();
+}
+
+function closeModal() {
+    clearInterval(downloadInterval);
+    modal.classList.add('opacity-0');
+    modalContent.classList.remove('scale-100');
+    modalContent.classList.add('scale-95');
+    setTimeout(() => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }, 300);
+}
+
+function showMobileAlert(title, message) {
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 transition-opacity duration-200 opacity-0';
+
+    const box = document.createElement('div');
+    box.className = 'bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 rounded-[28px] shadow-2xl p-6 w-full max-w-sm text-center transform scale-95 transition-transform duration-200';
+
+    box.innerHTML = `
+        <div class="w-12 h-12 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-2xl flex items-center justify-center mx-auto mb-3.5">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+        </div>
+        <h3 class="text-base font-extrabold text-slate-950 dark:text-white mb-1.5">${escapeHtml(title)}</h3>
+        <p class="text-xs text-slate-500 dark:text-zinc-400 mb-5 leading-relaxed whitespace-pre-line">${escapeHtml(message)}</p>
+        <button type="button" id="btnAlertClose" class="bg-slate-950 dark:bg-white text-white dark:text-slate-950 font-bold h-11 rounded-2xl w-full hover:opacity-90 transition-opacity text-sm cursor-pointer">ตกลง</button>
+    `;
+
+    overlay.appendChild(box);
+    (document.getElementById('shenall-app-shell') || document.body).appendChild(overlay);
+
+    requestAnimationFrame(() => {
+        overlay.classList.remove('opacity-0');
+        box.classList.remove('scale-95');
+        box.classList.add('scale-100');
+    });
+
+    box.querySelector('#btnAlertClose').addEventListener('click', () => {
+        overlay.classList.add('opacity-0');
+        box.classList.remove('scale-100');
+        box.classList.add('scale-95');
+        setTimeout(() => overlay.remove(), 220);
+    });
+}
+
+function switchManageTab(tab) {
+    const btnInst = document.getElementById('tab-manage-installed');
+    const btnUpd = document.getElementById('tab-manage-updates');
+    const listInst = document.getElementById('manage-installed-list');
+    const listUpd = document.getElementById('manage-updates-list');
+    if (!btnInst || !btnUpd || !listInst || !listUpd) return;
+
+    if (tab === 'installed') {
+        btnInst.className = 'h-10 rounded-xl bg-white dark:bg-zinc-800 text-slate-950 dark:text-white text-xs sm:text-sm font-bold shadow-xs transition-all cursor-pointer';
+        btnUpd.className = 'h-10 rounded-xl text-slate-500 dark:text-zinc-400 text-xs sm:text-sm font-semibold transition-all cursor-pointer';
+        listInst.classList.remove('hidden');
+        listUpd.classList.add('hidden');
+        renderInstalledApps();
+    } else {
+        btnInst.className = 'h-10 rounded-xl text-slate-500 dark:text-zinc-400 text-xs sm:text-sm font-semibold transition-all cursor-pointer';
+        btnUpd.className = 'h-10 rounded-xl bg-white dark:bg-zinc-800 text-slate-950 dark:text-white text-xs sm:text-sm font-bold shadow-xs transition-all cursor-pointer';
+        listInst.classList.add('hidden');
+        listUpd.classList.remove('hidden');
+        renderUpdateApps();
+    }
+}
+
+function renderInstalledApps() {
+    const listInst = document.getElementById('manage-installed-list');
+    if (!listInst) return;
+    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+
+    if (installed.length === 0) {
+        listInst.innerHTML = '<div class="p-10 text-center text-sm text-slate-500 dark:text-zinc-400">ยังไม่มีแอปที่ติดตั้งผ่าน Shenall</div>';
+        return;
+    }
+
+    let html = `<div class="px-4 py-3 bg-slate-50 dark:bg-zinc-900/60 text-xs text-slate-500 dark:text-zinc-400 font-bold border-b border-slate-900/[0.06] dark:border-white/[0.07] flex justify-between">
+        <span>แอปและเกมในเครื่อง</span><span class="tabular-nums">${installed.length} รายการ</span>
+    </div><div class="divide-y divide-slate-900/[0.06] dark:divide-white/[0.07]">`;
+
+    installed.forEach(app => {
+        const instFallbackEmoji = escapeHtml(!isImageSrc(app.icon) && app.icon ? app.icon : '📱');
+        const instImgSrc = isImageSrc(app.iconUrl) ? app.iconUrl : (isImageSrc(app.icon) ? app.icon : '');
+        const displayIcon = instImgSrc
+            ? `<img src="${escapeHtml(instImgSrc)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${instFallbackEmoji}'">`
+            : instFallbackEmoji;
+        const appTitle = escapeHtml(app.title || app.name || 'Unknown');
+        const jsTitle = (app.title || app.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        html += `
+        <div class="p-4 flex items-center justify-between gap-3">
+            <div class="flex items-center min-w-0 gap-3.5">
+                <div class="w-11 h-11 ${escapeHtml(app.bgClass || 'bg-slate-500')} squircle flex items-center justify-center overflow-hidden text-white text-xl shrink-0">${displayIcon}</div>
+                <div class="min-w-0">
+                    <h4 class="font-bold text-sm text-slate-950 dark:text-white truncate">${appTitle}</h4>
+                    <p class="text-xs text-slate-500 dark:text-zinc-400 tabular-nums">${escapeHtml(app.size || '0 MB')} · ติดตั้งแล้ว</p>
+                </div>
+            </div>
+            <div class="flex gap-2 shrink-0">
+                <button type="button" onclick="uninstallApp('${jsTitle}')" class="h-8 px-3 rounded-full text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 cursor-pointer">ลบ</button>
+                <button type="button" onclick="openAppDetail('${jsTitle}')" class="h-8 px-3.5 rounded-full text-xs font-bold text-slate-700 dark:text-zinc-200 bg-slate-100 dark:bg-zinc-800 cursor-pointer">เปิด</button>
+            </div>
+        </div>`;
+    });
+    html += '</div>';
+    listInst.innerHTML = html;
+}
+
+function uninstallApp(title) {
+    let installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    installed = installed.filter(a => a.title !== title && a.name !== title);
+    localStorage.setItem('shenall_installed_apps', JSON.stringify(installed));
+    renderInstalledApps();
+    updateActivityBadges();
+    showToast(`ถอนการติดตั้ง ${title} แล้ว`);
+}
+
+let currentReviews = [];
+let selectedStarRating = 5;
+
+function loadReviews(appName) {
+    const saved = localStorage.getItem('shenall_reviews_' + appName);
+    if (saved) {
+        currentReviews = JSON.parse(saved);
+    } else {
+        currentReviews = [];
+    }
+    renderReviews();
+}
+
+function getAvailableAppUpdates() {
+    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    const catalog = Array.isArray(window.appDatabase) ? window.appDatabase : [];
+    const updates = [];
+
+    installed.forEach(inst => {
+        const storeApp = catalog.find(a =>
+            (inst.package && a.package === inst.package) ||
+            (inst.id && a.id === inst.id) ||
+            (inst.title && (a.name === inst.title || a.title === inst.title)) ||
+            (inst.name && a.name === inst.name)
+        );
+        if (storeApp && storeApp.status === 'approved' && storeApp.version && inst.version && storeApp.version !== inst.version) {
+            updates.push({
+                installed: inst,
+                storeApp,
+            });
+        }
+    });
+    return { installed, updates };
+}
+
+function updateActivityBadges() {
+    const { installed, updates } = getAvailableAppUpdates();
+    const realUpdatesCount = updates.length;
+
+    const installedCountEl = document.getElementById('profile-installed-count');
+    if (installedCountEl) installedCountEl.innerText = installed.length > 0 ? `${installed.length} แอป` : '';
+
+    const updatesBadge = document.getElementById('profile-updates-badge');
+    if (updatesBadge) {
+        if (realUpdatesCount > 0) {
+            updatesBadge.innerText = realUpdatesCount;
+            updatesBadge.classList.remove('hidden');
+        } else {
+            updatesBadge.classList.add('hidden');
+        }
+    }
+
+    const dockDot = document.getElementById('dock-updates-dot');
+    if (dockDot) {
+        dockDot.classList.toggle('hidden', realUpdatesCount <= 0);
+    }
+
+    const tabManageUpdates = document.getElementById('tab-manage-updates');
+    if (tabManageUpdates) {
+        tabManageUpdates.innerText = realUpdatesCount > 0 ? `อัปเดต (${realUpdatesCount})` : 'อัปเดต';
+    }
+}
+
+function renderUpdateApps() {
+    const listUpd = document.getElementById('manage-updates-list');
+    if (!listUpd) return;
+
+    const { updates } = getAvailableAppUpdates();
+
+    if (updates.length === 0) {
+        listUpd.innerHTML = `
+            <div class="p-10 text-center flex flex-col items-center">
+                <div class="w-14 h-14 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-2xl flex items-center justify-center mb-3">
+                    <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 13l4 4L19 7"></path></svg>
+                </div>
+                <h4 class="font-bold text-slate-950 dark:text-white text-sm">แอปทั้งหมดอัปเดตแล้ว</h4>
+                <p class="text-xs text-slate-500 dark:text-zinc-400 mt-1">คุณกำลังใช้งานแอปเวอร์ชันล่าสุดทั้งหมด</p>
+            </div>`;
+        return;
+    }
+
+    let html = `
+        <div class="px-4 py-3 border-b border-slate-900/[0.06] dark:border-white/[0.07] flex justify-between items-center bg-slate-50 dark:bg-zinc-900/60">
+            <div>
+                <h4 class="font-bold text-xs text-slate-900 dark:text-white">มีการอัปเดตพร้อมใช้งาน</h4>
+                <p class="text-[11px] text-slate-500 dark:text-zinc-400 tabular-nums">${updates.length} รายการอัปเดตค้างอยู่</p>
+            </div>
+        </div>
+        <div class="divide-y divide-slate-900/[0.06] dark:divide-white/[0.07]">
+    `;
+
+    updates.forEach(({ installed, storeApp }) => {
+        const updFallbackEmoji = escapeHtml(!isImageSrc(storeApp.icon) && storeApp.icon ? storeApp.icon : '📱');
+        const updImgSrc = isImageSrc(storeApp.iconUrl) ? storeApp.iconUrl : (isImageSrc(storeApp.icon) ? storeApp.icon : '');
+        const displayIcon = updImgSrc
+            ? `<img src="${escapeHtml(updImgSrc)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${updFallbackEmoji}'">`
+            : updFallbackEmoji;
+        const updateSize = storeApp.size || installed.size || '-';
+        const safeName = escapeHtml(storeApp.name || installed.title || 'Unknown');
+        const jsName = (storeApp.name || installed.title || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        html += `
+        <div class="p-4 flex items-center justify-between gap-3">
+            <div class="flex items-center min-w-0 gap-3.5">
+                <div class="w-11 h-11 ${escapeHtml(storeApp.bgClass || installed.bgClass || 'bg-slate-500')} squircle flex items-center justify-center overflow-hidden text-white text-xl shrink-0">${displayIcon}</div>
+                <div class="min-w-0">
+                    <h4 class="font-bold text-sm text-slate-950 dark:text-white truncate">${safeName}</h4>
+                    <p class="text-xs text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5 tabular-nums">v${escapeHtml(installed.version)} → v${escapeHtml(storeApp.version)} · ${escapeHtml(updateSize)}</p>
+                </div>
+            </div>
+            <button type="button" onclick="openAppDetail('${jsName}')" class="h-8 px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0 cursor-pointer">
+                อัปเดต
+            </button>
+        </div>`;
+    });
+
+    html += '</div>';
+    listUpd.innerHTML = html;
+}
+
+function renderReviews() {
+    const listContainer = document.getElementById('reviews-list');
+    if (!listContainer) return;
+    listContainer.innerHTML = '';
+
+    if (currentReviews.length === 0) {
+        listContainer.innerHTML = '<div class="text-center text-sm text-slate-400 dark:text-zinc-500 py-6">ยังไม่มีรีวิวสำหรับแอปนี้<br>มารีวิวเป็นคนแรกสิ!</div>';
+        document.getElementById('review-avg-score').innerText = '0.0';
+        document.getElementById('review-total-count').innerText = 'ยังไม่มีรีวิว';
+        return;
+    }
+
+    let totalScore = 0;
+    currentReviews.forEach(review => {
+        totalScore += review.rating;
+        const starsHtml = '★'.repeat(review.rating);
+
+        let repliesHtml = '';
+        if (review.replies && review.replies.length > 0) {
+            repliesHtml = review.replies.map(reply => `
+                <div class="mt-3 ml-6 bg-slate-50 dark:bg-zinc-900/70 p-3.5 rounded-2xl border border-slate-900/[0.05] dark:border-white/[0.07]">
+                    <div class="flex items-center mb-1 gap-2">
+                        <div class="w-5 h-5 bg-emerald-600 rounded-full text-white flex items-center justify-center text-[10px] font-bold">${escapeHtml(reply.author.charAt(0))}</div>
+                        <span class="text-xs font-bold text-slate-950 dark:text-white">${escapeHtml(reply.author)}</span>
+                    </div>
+                    <p class="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">${escapeHtml(reply.text)}</p>
+                </div>
+            `).join('');
+        }
+
+        const reviewEl = document.createElement('div');
+        reviewEl.className = 'border-b border-slate-900/[0.06] dark:border-white/[0.07] pb-5 last:border-0 last:pb-0';
+        reviewEl.innerHTML = `
+            <div class="flex justify-between items-start mb-2">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 bg-gradient-to-tr from-emerald-500 to-teal-700 rounded-full text-white flex items-center justify-center text-xs font-bold">${escapeHtml(review.author.charAt(0))}</div>
+                    <div>
+                        <div class="text-sm font-bold text-slate-950 dark:text-white">${escapeHtml(review.author)}</div>
+                        <div class="text-[11px] text-slate-400 dark:text-zinc-500">${escapeHtml(review.date)}</div>
+                    </div>
+                </div>
+                <div class="text-xs text-amber-500 tracking-wider">${starsHtml}</div>
+            </div>
+            <p class="text-sm text-slate-700 dark:text-zinc-300 leading-relaxed mb-3">${escapeHtml(review.text)}</p>
+            <div class="flex items-center gap-4">
+                <button type="button" onclick="toggleReplyInput(${review.id})" class="text-xs font-semibold text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 transition-colors cursor-pointer">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"></path></svg> ตอบกลับ
+                </button>
+            </div>
+
+            ${repliesHtml}
+
+            <div id="reply-input-container-${review.id}" class="hidden mt-3 ml-6 items-center bg-slate-100 dark:bg-zinc-800 p-1.5 rounded-2xl border border-slate-200 dark:border-zinc-700">
+                <input type="text" id="reply-input-${review.id}" class="flex-1 bg-transparent border-none px-3 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none" placeholder="เขียนตอบกลับ...">
+                <button type="button" onclick="submitReply(${review.id})" class="bg-emerald-600 text-white rounded-xl w-8 h-8 flex items-center justify-center hover:bg-emerald-700 cursor-pointer">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+                </button>
+            </div>
+        `;
+        listContainer.appendChild(reviewEl);
+    });
+
+    const avg = (totalScore / currentReviews.length).toFixed(1);
+    document.getElementById('review-avg-score').innerText = avg;
+    document.getElementById('review-total-count').innerText = `รีวิวทั้งหมด ${currentReviews.length} รายการ`;
+}
+
+function toggleReplyInput(reviewId) {
+    const container = document.getElementById(`reply-input-container-${reviewId}`);
+    if (!container) return;
+    container.classList.toggle('hidden');
+    container.classList.toggle('flex');
+    if (!container.classList.contains('hidden')) {
+        const inp = document.getElementById(`reply-input-${reviewId}`);
+        if (inp) inp.focus();
+    }
+}
+
+function submitReply(reviewId) {
+    const input = document.getElementById(`reply-input-${reviewId}`);
+    const text = input.value.trim();
+    if(text === '') return;
+
+    const review = currentReviews.find(r => r.id === reviewId);
+    if(review) {
+        const userStr = localStorage.getItem('shenall_user');
+        const authorName = userStr ? JSON.parse(userStr).name : 'ผู้ใช้งาน';
+        
+        if(!review.replies) review.replies = [];
+        review.replies.push({
+            id: Date.now(),
+            author: authorName + ' (คุณ)',
+            text: text
+        });
+        
+        localStorage.setItem('shenall_reviews_' + currentApp.title, JSON.stringify(currentReviews));
+        renderReviews(); 
+    }
+}
+
+function openReviewModal() {
+    const modal = document.getElementById('reviewModal');
+    const content = document.getElementById('reviewModalContent');
+    document.getElementById('reviewTextInput').value = '';
+    setRating(5); 
+    
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    setTimeout(() => {
+        modal.classList.remove('opacity-0');
+        content.classList.remove('translate-y-10');
+    }, 10);
+}
+
+function closeReviewModal() {
+    const modal = document.getElementById('reviewModal');
+    const content = document.getElementById('reviewModalContent');
+    
+    modal.classList.add('opacity-0');
+    content.classList.add('translate-y-10');
+    
+    setTimeout(() => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }, 300);
+}
+
+function setRating(stars) {
+    selectedStarRating = stars;
+    const container = document.getElementById('star-selector');
+    container.innerHTML = '';
+    for(let i=1; i<=5; i++) {
+        const svgClass = i <= stars ? 'text-amber-400' : 'text-slate-200 dark:text-zinc-700';
+        container.innerHTML += `
+            <svg onclick="setRating(${i})" class="w-10 h-10 cursor-pointer transition-colors duration-200 active:scale-90 ${svgClass}" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"></path>
+            </svg>
+        `;
+    }
+}
+
+function submitReview() {
+    const text = document.getElementById('reviewTextInput').value.trim();
+    if(text === '') {
+        showMobileAlert("ไม่สามารถโพสต์ได้", "กรุณาพิมพ์ความคิดเห็นของคุณก่อนกดโพสต์รีวิว");
+        return;
+    }
+
+    const userStr = localStorage.getItem('shenall_user');
+    const authorName = userStr ? JSON.parse(userStr).name : 'ผู้ใช้งานที่ไม่ระบุตัวตน';
+
+    currentReviews.unshift({
+        id: Date.now(),
+        author: authorName,
+        rating: selectedStarRating,
+        date: 'เมื่อสักครู่',
+        text: text,
+        replies: []
+    });
+    localStorage.setItem('shenall_reviews_' + currentApp.title, JSON.stringify(currentReviews));
+
+    // 🌟 ส่งยอดรีวิวและคะแนนจริงไปที่ Backend เพื่อให้ AI 2 รวมคำนวณอันดับ
+    const targetKey = currentApp.id || currentApp.name || currentApp.title;
+    if (targetKey) {
+        fetch('/api/apps/' + encodeURIComponent(targetKey) + '/reviews', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rating: selectedStarRating, author: authorName, text })
+        }).then(r => r.ok ? r.json() : null).then(resData => {
+            if (resData && window.appDatabase) {
+                const found = window.appDatabase.find(a => a.id === currentApp.id || a.name === currentApp.title);
+                if (found) {
+                    found.reviewCount = resData.reviewCount;
+                    found.rating = resData.rating;
+                }
+            }
+        }).catch(() => {});
+    }
+
+    closeReviewModal();
+    renderReviews(); 
+    
+    setTimeout(() => {
+        showMobileAlert("ขอบคุณสำหรับรีวิว!", "ความคิดเห็นและคะแนนของคุณถูกโพสต์เรียบร้อยแล้ว");
+    }, 300);
+}
+
+// 🚨 ระบบแจ้งละเมิดกฎส่งคำร้องเข้า AI 1
+function openReportModal() {
+    const modal = document.getElementById('reportModal');
+    const content = document.getElementById('reportModalContent');
+    const nameEl = document.getElementById('reportAppName');
+    const reasonEl = document.getElementById('reportReasonInput');
+    if (!modal || !content) return;
+    if (nameEl) nameEl.innerText = currentApp.title || currentApp.name || '-';
+    if (reasonEl) reasonEl.value = '';
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    setTimeout(() => {
+        modal.classList.remove('opacity-0');
+        content.classList.remove('translate-y-10');
+    }, 10);
+}
+
+function closeReportModal() {
+    const modal = document.getElementById('reportModal');
+    const content = document.getElementById('reportModalContent');
+    if (!modal || !content) return;
+    modal.classList.add('opacity-0');
+    content.classList.add('translate-y-10');
+    setTimeout(() => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }, 300);
+}
+
+async function submitAppReport() {
+    const category = document.getElementById('reportCategorySelect')?.value || 'R4';
+    const reason = document.getElementById('reportReasonInput')?.value.trim() || '';
+    if (!reason) {
+        showMobileAlert('ระบุเหตุผลไม่ครบ', 'กรุณาอธิบายรายละเอียดการละเมิดกฎก่อนส่งคำร้อง');
+        return;
+    }
+
+    const userStr = localStorage.getItem('shenall_user');
+    const reporterEmail = userStr ? (JSON.parse(userStr).email || 'user@shenall.store') : 'anonymous@shenall.store';
+    const appId = currentApp.id || currentApp.package || currentApp.title;
+    const appName = currentApp.title || currentApp.name || 'Unknown App';
+
+    try {
+        const res = await fetch('/api/reports', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ appId, appName, category, reason, reporterEmail })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to submit report');
+        closeReportModal();
+        setTimeout(() => {
+            showMobileAlert('ส่งคำร้องเรียบร้อยแล้ว', 'คำร้องของคุณถูกส่งเข้าคิว AI ตรวจกฎและลงโทษแล้ว ขอบคุณที่ช่วยดูแลสโตร์ให้น่าใช้งาน');
+        }, 300);
+    } catch (err) {
+        showMobileAlert('ส่งคำร้องไม่สำเร็จ', err.message || 'กรุณาลองใหม่อีกครั้ง');
+    }
+}

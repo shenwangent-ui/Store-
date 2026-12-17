@@ -1,0 +1,142 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+    --color-shenall-green: #059669;
+    --color-shenall-emerald: #10B981;
+    --color-shenall-dark: #09090B;
+    --font-sans: 'Plus Jakarta Sans', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:root {
+    --shenall-green: #059669;
+    --shenall-dark: #09090B;
+    --ease-ios: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+}
+
+body {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+.hide-scrollbar::-webkit-scrollbar { display: none; }
+.hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* Signature iOS-inspired Shenall Atelier surfaces */
+.shenall-glass {
+    background: rgba(255, 255, 255, 0.78);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+}
+
+.dark .shenall-glass {
+    background: rgba(18, 18, 22, 0.82);
+}
+
+.shenall-surface {
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 28px -12px rgba(15, 23, 42, 0.08);
+}
+
+.dark .shenall-surface {
+    background: rgba(24, 24, 29, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.55);
+}
+
+.shenall-press {
+    transition: transform 0.24s var(--ease-ios), background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.shenall-press:active {
+    transform: scale(0.975);
+}
+
+.squircle {
+    border-radius: 22.5%;
+    box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08), 0 6px 14px -6px rgba(15, 23, 42, 0.16);
+}
+
+.dark .squircle {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 8px 18px -6px rgba(0, 0, 0, 0.5);
+}
+
+.btn-primary {
+    background-color: #059669;
+    transition: transform 0.2s var(--ease-ios), background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.btn-primary:hover {
+    background-color: #047857;
+}
+
+.btn-primary:active {
+    transform: scale(0.97);
+    background-color: #065f46;
+}
+
+.progress-bar-container {
+    width: 100%;
+    height: 8px;
+    background-color: #e2e8f0;
+    border-radius: 9999px;
+    overflow: hidden;
+}
+
+.dark .progress-bar-container {
+    background-color: #27272a;
+}
+
+.progress-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #059669 0%, #10b981 100%);
+    width: 0%;
+    transition: width 0.3s ease-out;
+}
+
+@keyframes pulse-text {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+}
+.ai-scanning { animation: pulse-text 1.5s infinite; }
+
+.page-transition {
+    transition: opacity 0.28s var(--ease-ios), transform 0.28s var(--ease-ios);
+}
+
+/* Stepper Style สำหรับ Console */
+.step-active { color: #2563eb; font-weight: bold; }
+.step-inactive { color: #9ca3af; }
+
+/* ป้องกันรูปโลโก้/ไอคอนโปรไฟล์ขยายล้นแถบด้านบน */
+#console-profile-avatar img,
+#nav-profile-avatar img,
+#dev-profile-view-logo img,
+#devLogoPreview img,
+#appIconPreview img {
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .shenall-press,
+    .page-transition,
+    .btn-primary {
+        transition: none !important;
+    }
+    .ai-scanning {
+        animation: none !important;
+    }
+}
