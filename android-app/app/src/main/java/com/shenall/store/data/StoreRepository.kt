@@ -536,6 +536,7 @@ class StoreRepository(private val context: Context) {
     fun downloadApk(
         rawUrl: String,
         appTitle: String,
+        isCancelled: () -> Boolean = { false },
         onProgress: (Int, String) -> Unit
     ): Result<File> {
         val resolvedUrl = resolveAssetUrl(rawUrl)
@@ -543,11 +544,16 @@ class StoreRepository(private val context: Context) {
             return Result.failure(IllegalArgumentException("ไม่พบลิงก์ดาวน์โหลดที่ปลอดภัย (HTTPS)"))
         }
         var conn: HttpURLConnection? = null
+        var outFile: File? = null
         return try {
+            if (isCancelled()) {
+                return Result.failure(java.util.concurrent.CancellationException("ยกเลิกการดาวน์โหลดแล้ว"))
+            }
             onProgress(5, "กำลังเชื่อมต่อไฟล์ APK...")
             val apkDir = File(context.cacheDir, "apks").apply { mkdirs() }
             val safeName = appTitle.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "shenall_app" }
-            val outFile = File(apkDir, "${safeName}_${System.currentTimeMillis()}.apk")
+            val targetFile = File(apkDir, "${safeName}_${System.currentTimeMillis()}.apk")
+            outFile = targetFile
 
             conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
@@ -561,29 +567,44 @@ class StoreRepository(private val context: Context) {
                 return Result.failure(IllegalStateException("ดาวน์โหลดไม่สำเร็จ (HTTP ${conn.responseCode})"))
             }
 
-            val totalBytes = conn.contentLengthLong.coerceAtLeast(1L)
+            val totalBytes = conn.contentLengthLong
             var downloaded = 0L
             var lastPct = 5
 
             conn.inputStream.use { input ->
-                FileOutputStream(outFile).use { output ->
+                FileOutputStream(targetFile).use { output ->
                     val buf = ByteArray(16 * 1024)
                     while (true) {
+                        if (isCancelled()) {
+                            throw java.util.concurrent.CancellationException("ยกเลิกการดาวน์โหลดแล้ว")
+                        }
                         val read = input.read(buf)
                         if (read <= 0) break
                         output.write(buf, 0, read)
                         downloaded += read
-                        val pct = ((downloaded * 90) / totalBytes).toInt().coerceIn(8, 96)
-                        if (pct >= lastPct + 3) {
-                            lastPct = pct
-                            onProgress(pct, "กำลังดาวน์โหลดไฟล์ ($pct%)")
+                        if (totalBytes > 0L) {
+                            val pct = ((downloaded * 94) / totalBytes).toInt().coerceIn(6, 98)
+                            if (pct >= lastPct + 2) {
+                                lastPct = pct
+                                val dlMb = String.format("%.1f", downloaded / (1024.0 * 1024.0))
+                                val totMb = String.format("%.1f", totalBytes / (1024.0 * 1024.0))
+                                onProgress(pct, "กำลังดาวน์โหลด $dlMb / $totMb MB ($pct%)")
+                            }
+                        } else if (downloaded / (512 * 1024) > lastPct) {
+                            lastPct = (downloaded / (512 * 1024)).toInt().coerceAtMost(95)
+                            val dlMb = String.format("%.1f", downloaded / (1024.0 * 1024.0))
+                            onProgress(lastPct.coerceIn(10, 95), "กำลังดาวน์โหลด $dlMb MB...")
                         }
                     }
                 }
             }
             onProgress(100, "ดาวน์โหลดเสร็จสิ้น พร้อมติดตั้ง!")
-            Result.success(outFile)
+            Result.success(targetFile)
         } catch (e: Exception) {
+            try {
+                outFile?.delete()
+            } catch (_: Exception) {
+            }
             Result.failure(e)
         } finally {
             conn?.disconnect()

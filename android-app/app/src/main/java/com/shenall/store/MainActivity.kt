@@ -1,6 +1,8 @@
 package com.shenall.store
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -11,16 +13,20 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.shenall.store.data.StoreRepository
 import com.shenall.store.model.DeveloperProfile
-import com.shenall.store.model.DownloadState
 import com.shenall.store.model.StoreApp
 import com.shenall.store.model.UserSession
+import com.shenall.store.service.ShenallDownloadService
 import com.shenall.store.ui.ShenallStoreRoot
 import com.shenall.store.ui.ShenallTheme
 import kotlinx.coroutines.Dispatchers
@@ -39,9 +45,16 @@ class MainActivity : AppCompatActivity() {
     private var developerProfile by mutableStateOf<DeveloperProfile?>(null)
     private var darkMode by mutableStateOf(false)
     private var selectedApp by mutableStateOf<StoreApp?>(null)
-    private var downloadState by mutableStateOf(DownloadState())
+    private var focusedDownloadTaskId by mutableStateOf<String?>(null)
 
     private var pendingInstallAfterPermission: File? = null
+    private var askedNotificationPermission = false
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        // Notification display uses best-effort runtime permission on Android 13+
+    }
 
     private val unknownSourcesLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -52,10 +65,9 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
                 launchApkInstaller(pendingFile)
             } else {
-                downloadState = downloadState.copy(
-                    stage = "error",
-                    statusText = "กรุณาอนุญาตการติดตั้งแอปจากแหล่งนี้ก่อน"
-                )
+                lifecycleScope.launch {
+                    snackbarHostState.showSnackbar("กรุณาอนุญาตการติดตั้งแอปจากแหล่งนี้ก่อน")
+                }
             }
         }
     }
@@ -70,7 +82,9 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (selectedApp != null) {
+                if (focusedDownloadTaskId != null) {
+                    focusedDownloadTaskId = null
+                } else if (selectedApp != null) {
                     selectedApp = null
                 } else {
                     isEnabled = false
@@ -80,6 +94,22 @@ class MainActivity : AppCompatActivity() {
         })
 
         setContent {
+            val downloadTasks by ShenallDownloadService.tasks.collectAsState()
+            val focusedTask = downloadTasks.firstOrNull { it.id == focusedDownloadTaskId }
+            var autoTriggeredTaskId by remember { mutableStateOf<String?>(null) }
+
+            LaunchedEffect(focusedTask?.id, focusedTask?.stage) {
+                if (
+                    focusedTask != null &&
+                    focusedTask.stage == "ready" &&
+                    focusedTask.apkFile != null &&
+                    autoTriggeredTaskId != focusedTask.id
+                ) {
+                    autoTriggeredTaskId = focusedTask.id
+                    installApkWithPermissionCheck(focusedTask.apkFile)
+                }
+            }
+
             ShenallTheme(darkTheme = darkMode) {
                 ShenallStoreRoot(
                     repository = repository,
@@ -88,7 +118,8 @@ class MainActivity : AppCompatActivity() {
                     userSession = userSession,
                     developerProfile = developerProfile,
                     darkMode = darkMode,
-                    downloadState = downloadState,
+                    downloadTasks = downloadTasks,
+                    focusedDownloadTaskId = focusedDownloadTaskId,
                     selectedApp = selectedApp,
                     onSelectApp = { selectedApp = it },
                     onToggleDarkMode = { enabled ->
@@ -96,8 +127,17 @@ class MainActivity : AppCompatActivity() {
                         repository.setDarkMode(enabled)
                     },
                     onStartInstall = { app, arch -> startNativeDownload(app, arch) },
+                    onFocusDownloadTask = { focusedDownloadTaskId = it },
+                    onCancelDownloadTask = { taskId ->
+                        ShenallDownloadService.cancel(this@MainActivity, taskId)
+                        if (focusedDownloadTaskId == taskId) {
+                            focusedDownloadTaskId = null
+                        }
+                    },
+                    onClearCompletedDownloads = {
+                        ShenallDownloadService.dismissCompleted()
+                    },
                     onTriggerApkIntent = { file -> installApkWithPermissionCheck(file) },
-                    onDismissDownload = { downloadState = DownloadState() },
                     onLaunchApp = { pkg ->
                         if (!repository.launchInstalledApp(pkg)) {
                             lifecycleScope.launch {
@@ -154,6 +194,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun requestNotificationsIfNeeded() {
+        if (askedNotificationPermission) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                askedNotificationPermission = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     private fun startNativeDownload(app: StoreApp, arch: String) {
         val url = app.primaryDownloadUrl(arch)
         if (url.isBlank() || url.startsWith("#")) {
@@ -163,42 +217,18 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        downloadState = DownloadState(
-            app = app,
-            percent = 5,
-            statusText = "กำลังเชื่อมต่อ...",
-            stage = "downloading",
-            apkFile = null
-        )
-
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                repository.trackDownload(app.id)
-                repository.downloadApk(url, app.name) { pct, msg ->
-                    runOnUiThread {
-                        downloadState = downloadState.copy(percent = pct, statusText = msg)
-                    }
-                }
-            }
-
-            result.onSuccess { file ->
-                downloadState = downloadState.copy(
-                    percent = 100,
-                    statusText = "ดาวน์โหลดเสร็จสิ้น พร้อมติดตั้ง!",
-                    stage = "ready",
-                    apkFile = file
-                )
-                installApkWithPermissionCheck(file)
-            }.onFailure { err ->
-                downloadState = downloadState.copy(
-                    stage = "error",
-                    statusText = err.message ?: "ดาวน์โหลดไฟล์ไม่สำเร็จ"
-                )
-            }
-        }
+        requestNotificationsIfNeeded()
+        val taskId = ShenallDownloadService.enqueue(this, app, url, arch)
+        focusedDownloadTaskId = taskId
     }
 
     private fun installApkWithPermissionCheck(apkFile: File) {
+        if (!apkFile.exists()) {
+            lifecycleScope.launch {
+                snackbarHostState.showSnackbar("ไม่พบไฟล์ติดตั้ง กรุณาดาวน์โหลดใหม่อีกครั้ง")
+            }
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             pendingInstallAfterPermission = apkFile
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
@@ -236,6 +266,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        val apkPath = intent?.getStringExtra(ShenallDownloadService.EXTRA_INSTALL_APK_PATH)
+        if (!apkPath.isNullOrBlank()) {
+            val apkFile = File(apkPath)
+            if (apkFile.exists()) {
+                installApkWithPermissionCheck(apkFile)
+                return
+            }
+        }
+
         val data = intent?.data ?: return
         if (data.scheme == "myapp" && data.host == "auth" && data.path == "/callback") {
             val code = data.getQueryParameter("code") ?: ""

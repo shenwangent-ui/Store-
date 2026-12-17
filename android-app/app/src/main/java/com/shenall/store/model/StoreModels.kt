@@ -112,6 +112,17 @@ data class DownloadState(
     val apkFile: File? = null
 )
 
+data class BackgroundDownloadTask(
+    val id: String,
+    val app: StoreApp,
+    val downloadUrl: String,
+    val arch: String = "arm64",
+    val percent: Int = 0,
+    val statusText: String = "กำลังเตรียมดาวน์โหลด...",
+    val stage: String = "downloading", // downloading, ready, error, cancelled
+    val apkFile: File? = null
+)
+
 fun normalizeCategoryKey(category: String): String {
     val c = category.lowercase().trim()
     return when {

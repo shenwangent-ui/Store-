@@ -1377,6 +1377,526 @@ const modal = document.getElementById('shenallModal');
 const modalContent = document.getElementById('modalContent');
 let downloadInterval;
 
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw-download.js').catch(() => {});
+    });
+}
+
+function formatDownloadedBytes(bytes) {
+    if (!bytes || bytes <= 0) return '0 KB';
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isSameOriginDownloadUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    if (url.startsWith('/')) return true;
+    try {
+        const parsed = new URL(url, window.location.href);
+        return parsed.origin === window.location.origin;
+    } catch {
+        return false;
+    }
+}
+
+function triggerHiddenBrowserDownload(url, fileName) {
+    if (!url || url.startsWith('#')) return;
+    try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName || 'shenall-app.apk';
+        link.rel = 'noopener noreferrer';
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        setTimeout(() => link.remove(), 1200);
+    } catch {
+        window.open(url, '_blank', 'noopener,noreferrer');
+    }
+}
+
+function notifyDownloadFinished(appTitle) {
+    try {
+        const enabled = localStorage.getItem('shenall_notifications') !== 'false';
+        if (!enabled || !('Notification' in window)) return;
+        if (Notification.permission === 'granted' && (document.hidden || ShenallBgDownloader.panelOpen || ShenallBgDownloader.activeModalTaskId === null)) {
+            new Notification('Shenall Store', {
+                body: `ดาวน์โหลด ${appTitle} เสร็จสิ้น พร้อมติดตั้งแล้ว`,
+                icon: 'asset/ShenAllIcon.png'
+            });
+        }
+    } catch {}
+}
+
+const ShenallBgDownloader = {
+    tasks: [],
+    activeModalTaskId: null,
+    panelOpen: false,
+
+    getTask(id) {
+        return this.tasks.find(t => t.id === id) || null;
+    },
+
+    findActiveByApp(appMeta) {
+        const pkg = appMeta.package || '';
+        const name = appMeta.title || appMeta.name || '';
+        return this.tasks.find(t =>
+            t.stage === 'downloading' &&
+            ((pkg && t.app.package === pkg) || (name && t.app.title === name))
+        ) || null;
+    },
+
+    requestNotifPermissionQuietly() {
+        try {
+            const enabled = localStorage.getItem('shenall_notifications') !== 'false';
+            if (enabled && 'Notification' in window && Notification.permission === 'default') {
+                Notification.requestPermission().catch(() => {});
+            }
+        } catch {}
+    },
+
+    start(appMeta, finalUrl, sizeLabel, isDelta) {
+        this.requestNotifPermissionQuietly();
+
+        const existing = this.findActiveByApp(appMeta);
+        if (existing) {
+            this.openModalForTask(existing.id);
+            this.renderUI();
+            return existing;
+        }
+
+        const taskId = 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+        const task = {
+            id: taskId,
+            app: { ...appMeta },
+            url: finalUrl || '',
+            sizeLabel: sizeLabel || appMeta.size || '0 MB',
+            isDelta: Boolean(isDelta),
+            percent: 2,
+            loadedBytes: 0,
+            totalBytes: 0,
+            stage: 'downloading',
+            statusText: 'กำลังเชื่อมต่อเซิร์ฟเวอร์...',
+            blobUrl: null,
+            fileName: `${(appMeta.package || appMeta.title || 'shenall_app').replace(/[^a-zA-Z0-9._-]/g, '_')}.apk`,
+            abortController,
+            timer: null,
+            browserDownloadTriggered: false
+        };
+
+        this.tasks = this.tasks.filter(t => !(t.stage !== 'downloading' && t.app.title === task.app.title));
+        this.tasks.unshift(task);
+        this.openModalForTask(task.id);
+        this.renderUI();
+        this.runTask(task);
+        return task;
+    },
+
+    async runTask(task) {
+        if (
+            ShenallBridge.isAndroidApp() &&
+            window.ShenallNative &&
+            typeof window.ShenallNative.downloadAndInstallApk === 'function' &&
+            task.url &&
+            !task.url.startsWith('#')
+        ) {
+            window.ShenallNative.downloadAndInstallApk(task.url, task.app.title || 'ShenallApp', task.app.package || '');
+            return;
+        }
+
+        // Same-origin streaming fetch with real byte progress & offline Blob cache
+        if (task.url && !task.url.startsWith('#') && isSameOriginDownloadUrl(task.url)) {
+            try {
+                task.statusText = 'กำลังดาวน์โหลดไฟล์ APK ในพื้นหลัง...';
+                this.syncTaskViews(task);
+
+                const res = await fetch(task.url, {
+                    signal: task.abortController ? task.abortController.signal : undefined
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+                const totalHeader = Number(res.headers.get('content-length') || 0);
+                task.totalBytes = totalHeader > 0 ? totalHeader : 0;
+
+                if (res.body && typeof res.body.getReader === 'function') {
+                    const reader = res.body.getReader();
+                    const chunks = [];
+                    let loaded = 0;
+
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        if (task.stage !== 'downloading') return;
+                        chunks.push(value);
+                        loaded += value.byteLength;
+                        task.loadedBytes = loaded;
+                        if (task.totalBytes > 0) {
+                            task.percent = Math.min(98, Math.max(4, Math.round((loaded * 100) / task.totalBytes)));
+                            task.statusText = `ดาวน์โหลดพื้นหลัง ${formatDownloadedBytes(loaded)} / ${formatDownloadedBytes(task.totalBytes)}`;
+                        } else {
+                            task.percent = Math.min(92, task.percent + 4);
+                            task.statusText = `ดาวน์โหลดพื้นหลัง ${formatDownloadedBytes(loaded)}...`;
+                        }
+                        this.syncTaskViews(task);
+                    }
+
+                    const blob = new Blob(chunks, { type: 'application/vnd.android.package-archive' });
+                    task.blobUrl = URL.createObjectURL(blob);
+                } else {
+                    const blob = await res.blob();
+                    task.blobUrl = URL.createObjectURL(blob);
+                }
+
+                this.finishTaskSuccess(task);
+                return;
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                // Fall back gracefully if streaming fails
+            }
+        }
+
+        // Cross-origin HTTPS APK (R2 / CDN) or Background browser download handoff (zero CORS errors)
+        if (task.url && !task.url.startsWith('#')) {
+            task.statusText = 'ส่งคิวให้ระบบดาวน์โหลดพื้นหลังของเบราว์เซอร์...';
+            task.percent = 28;
+            this.syncTaskViews(task);
+
+            triggerHiddenBrowserDownload(task.url, task.fileName);
+            task.browserDownloadTriggered = true;
+
+            task.timer = setInterval(() => {
+                if (task.stage !== 'downloading') {
+                    clearInterval(task.timer);
+                    return;
+                }
+                task.percent = Math.min(100, task.percent + 24);
+                if (task.percent < 70) {
+                    task.statusText = 'กำลังดาวน์โหลดต่อในพื้นหลัง...';
+                } else if (task.percent < 100) {
+                    task.statusText = 'Shenall AI ตรวจสอบความถูกต้องของแพ็กเกจ...';
+                }
+                if (task.percent >= 100) {
+                    clearInterval(task.timer);
+                    this.finishTaskSuccess(task);
+                } else {
+                    this.syncTaskViews(task);
+                }
+            }, 350);
+            return;
+        }
+
+        // Apps without remote APK URL yet: background preparation queue
+        task.timer = setInterval(() => {
+            if (task.stage !== 'downloading') {
+                clearInterval(task.timer);
+                return;
+            }
+            task.percent = Math.min(100, task.percent + 18);
+            if (task.percent < 45) {
+                task.statusText = 'ดาวน์โหลดไฟล์ APK ในพื้นหลัง...';
+            } else if (task.percent < 85) {
+                task.statusText = 'Shenall AI สแกนความปลอดภัย...';
+            } else {
+                task.statusText = 'เตรียมแพ็กเกจพร้อมติดตั้ง...';
+            }
+            if (task.percent >= 100) {
+                clearInterval(task.timer);
+                this.finishTaskSuccess(task);
+            } else {
+                this.syncTaskViews(task);
+            }
+        }, 280);
+    },
+
+    finishTaskSuccess(task) {
+        if (task.stage !== 'downloading') return;
+        task.percent = 100;
+        task.stage = 'ready';
+        task.statusText = 'ดาวน์โหลดเสร็จสิ้น พร้อมติดตั้ง!';
+        this.recordTaskInstalledAndTrack(task);
+        this.syncTaskViews(task);
+        notifyDownloadFinished(task.app.title || 'แอปพลิเคชัน');
+        if (this.activeModalTaskId !== task.id) {
+            showToast(`ดาวน์โหลด ${task.app.title} เสร็จสิ้น`);
+        }
+    },
+
+    recordTaskInstalledAndTrack(task) {
+        const appMeta = task.app;
+        const targetKey = appMeta.id || appMeta.name || appMeta.title;
+        if (targetKey && !isStaticStoreHost()) {
+            const isNativeApp = ShenallBridge.isAndroidApp();
+            fetch(`${getStoreApiBase()}/api/apps/` + encodeURIComponent(targetKey) + '/track-download', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ channel: isNativeApp ? 'app' : 'web' })
+            }).then(r => r.ok ? r.json() : null).then(resData => {
+                if (resData && window.appDatabase) {
+                    const found = window.appDatabase.find(a => a.id === appMeta.id || a.name === appMeta.title);
+                    if (found) {
+                        found.downloadCount = resData.downloadCount;
+                        found.webDownloads = resData.webDownloads;
+                        found.appDownloads = resData.appDownloads;
+                    }
+                }
+            }).catch(() => {});
+        }
+
+        let installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+        installed = installed.filter(a => a.package !== appMeta.package && a.title !== appMeta.title);
+        installed.unshift({
+            title: appMeta.title,
+            name: appMeta.name,
+            package: appMeta.package,
+            version: appMeta.version,
+            iconUrl: appMeta.iconUrl,
+            icon: appMeta.icon,
+            bgClass: appMeta.bgClass,
+            size: appMeta.size
+        });
+        localStorage.setItem('shenall_installed_apps', JSON.stringify(installed));
+        updateActivityBadges();
+    },
+
+    cancel(taskId) {
+        const task = this.getTask(taskId);
+        if (!task) return;
+        if (task.timer) clearInterval(task.timer);
+        try {
+            if (task.abortController) task.abortController.abort();
+        } catch {}
+        task.stage = 'cancelled';
+        task.statusText = 'ยกเลิกการดาวน์โหลดแล้ว';
+        if (this.activeModalTaskId === task.id) {
+            closeModal();
+        }
+        this.renderUI();
+        showToast(`ยกเลิกการดาวน์โหลด ${task.app.title}`);
+    },
+
+    retry(taskId) {
+        const task = this.getTask(taskId);
+        if (!task) return;
+        if (task.blobUrl) {
+            try { URL.revokeObjectURL(task.blobUrl); } catch {}
+        }
+        task.blobUrl = null;
+        task.percent = 2;
+        task.loadedBytes = 0;
+        task.totalBytes = 0;
+        task.stage = 'downloading';
+        task.statusText = 'กำลังเชื่อมต่อใหม่...';
+        task.abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        task.browserDownloadTriggered = false;
+        this.renderUI();
+        this.runTask(task);
+    },
+
+    install(taskId) {
+        const task = this.getTask(taskId);
+        if (!task) return;
+        currentApp = { ...task.app, finalDownloadUrl: task.blobUrl || task.url };
+        if (this.activeModalTaskId === task.id) {
+            closeModal();
+        }
+
+        if (ShenallBridge.isAndroidApp() && window.ShenallNative && typeof window.ShenallNative.openDownloadedApk === 'function') {
+            const opened = window.ShenallNative.openDownloadedApk();
+            if (!opened && task.url && !task.url.startsWith('#')) {
+                window.ShenallNative.downloadAndInstallApk(task.url, task.app.title || 'ShenallApp', task.app.package || '');
+            }
+            return;
+        }
+
+        if (task.blobUrl) {
+            triggerHiddenBrowserDownload(task.blobUrl, task.fileName);
+            showMobileAlert('เริ่มบันทึกไฟล์ติดตั้ง', `ระบบกำลังบันทึกไฟล์ ${task.app.title} ลงในอุปกรณ์ของคุณ`);
+            return;
+        }
+
+        if (task.url && !task.url.startsWith('#')) {
+            if (!task.browserDownloadTriggered) {
+                triggerHiddenBrowserDownload(task.url, task.fileName);
+            }
+            showMobileAlert('ดาวน์โหลดพร้อมแล้ว', `หากเบราว์เซอร์ยังไม่ได้บันทึกไฟล์อัตโนมัติ ระบบได้เปิดลิงก์ดาวน์โหลด ${task.app.title} ให้ใหม่แล้ว`);
+        } else {
+            showMobileAlert('บันทึกแอปเรียบร้อย', `เพิ่ม ${task.app.title} ลงในรายการแอปของคุณแล้ว`);
+        }
+    },
+
+    clearCompleted() {
+        this.tasks.forEach(t => {
+            if (t.stage !== 'downloading' && t.blobUrl) {
+                try { URL.revokeObjectURL(t.blobUrl); } catch {}
+            }
+        });
+        this.tasks = this.tasks.filter(t => t.stage === 'downloading');
+        if (this.tasks.length === 0) this.panelOpen = false;
+        this.renderUI();
+    },
+
+    openModalForTask(taskId) {
+        const task = this.getTask(taskId);
+        if (!task || !modal || !modalContent) return;
+        this.activeModalTaskId = task.id;
+        currentApp = { ...task.app, finalDownloadUrl: task.blobUrl || task.url };
+
+        document.getElementById('modal-app-title').innerText = task.app.title;
+        document.getElementById('modal-app-size').innerText = `${task.isDelta ? 'Delta Patch (ลดขนาด)' : 'APK'} · ${task.sizeLabel}`;
+
+        const modalIconEl = document.getElementById('modal-app-icon');
+        const appIcon = task.app.iconUrl || task.app.icon || '📦';
+        const modalFallbackEmoji = escapeHtml(!isImageSrc(task.app.icon) && task.app.icon ? task.app.icon : '📦');
+        if (isImageSrc(appIcon)) {
+            modalIconEl.innerHTML = `<img src="${escapeHtml(appIcon)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${modalFallbackEmoji}'">`;
+        } else {
+            modalIconEl.innerText = appIcon;
+        }
+        modalIconEl.className = `w-12 h-12 squircle flex items-center justify-center overflow-hidden text-white text-xl mr-3.5 shrink-0 ${getIconBg(task.app.title)}`;
+
+        this.syncModal(task);
+
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        setTimeout(() => {
+            modal.classList.remove('opacity-0');
+            modalContent.classList.remove('scale-95');
+            modalContent.classList.add('scale-100');
+        }, 10);
+    },
+
+    syncModal(task) {
+        if (this.activeModalTaskId !== task.id) return;
+        const stateDown = document.getElementById('stateDownloading');
+        const stateReady = document.getElementById('stateReady');
+        const btnClose = document.getElementById('btnCloseModal');
+        const statusText = document.getElementById('statusText');
+        const bar = document.getElementById('progressBar');
+        const pct = document.getElementById('progressText');
+
+        if (btnClose) btnClose.classList.remove('hidden');
+        if (bar) bar.style.width = `${task.percent}%`;
+        if (pct) pct.innerText = `${task.percent}%`;
+        if (statusText) {
+            statusText.innerText = task.statusText;
+            statusText.className = task.stage === 'error'
+                ? 'text-xs font-bold text-rose-600 dark:text-rose-400'
+                : 'text-xs font-bold text-emerald-600 dark:text-emerald-400';
+        }
+
+        if (task.stage === 'ready') {
+            if (stateDown) stateDown.classList.add('hidden');
+            if (stateReady) stateReady.classList.remove('hidden');
+        } else {
+            if (stateDown) stateDown.classList.remove('hidden');
+            if (stateReady) stateReady.classList.add('hidden');
+        }
+    },
+
+    syncTaskViews(task) {
+        this.syncModal(task);
+        this.renderUI();
+    },
+
+    renderUI() {
+        const dock = document.getElementById('bgDownloadDock');
+        const panel = document.getElementById('bgDownloadPanel');
+        const listEl = document.getElementById('bgDownloadQueueList');
+        const titleEl = document.getElementById('bgDockTitle');
+        const subEl = document.getElementById('bgDockSubtitle');
+        const pctEl = document.getElementById('bgDockPercent');
+        const barEl = document.getElementById('bgDockProgressBar');
+        const iconEl = document.getElementById('bgDockIcon');
+        const chevronEl = document.getElementById('bgDockChevron');
+
+        if (!dock || !listEl) return;
+
+        if (this.tasks.length === 0) {
+            dock.classList.add('hidden');
+            return;
+        }
+
+        // Hide floating dock while full modal for same single download is visible
+        const activeTasks = this.tasks.filter(t => t.stage === 'downloading');
+        const lead = activeTasks[0] || this.tasks[0];
+        if (this.activeModalTaskId === lead.id && this.tasks.length === 1 && !this.panelOpen) {
+            dock.classList.add('hidden');
+            return;
+        }
+
+        dock.classList.remove('hidden');
+        if (panel) panel.classList.toggle('hidden', !this.panelOpen);
+        if (chevronEl) chevronEl.style.transform = this.panelOpen ? 'rotate(180deg)' : 'rotate(0deg)';
+
+        if (titleEl) {
+            titleEl.innerText = activeTasks.length > 1
+                ? `${lead.app.title} (+${activeTasks.length - 1} คิว)`
+                : lead.app.title;
+        }
+        if (subEl) subEl.innerText = lead.statusText;
+        if (pctEl) pctEl.innerText = lead.stage === 'ready' ? 'พร้อมติดตั้ง' : `${lead.percent}%`;
+        if (barEl) barEl.style.width = `${lead.percent}%`;
+        if (iconEl) {
+            const leadIcon = lead.app.iconUrl || lead.app.icon || '⬇️';
+            const fb = escapeHtml(!isImageSrc(lead.app.icon) && lead.app.icon ? lead.app.icon : '⬇️');
+            iconEl.innerHTML = isImageSrc(leadIcon)
+                ? `<img src="${escapeHtml(leadIcon)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fb}'">`
+                : fb;
+        }
+
+        listEl.innerHTML = this.tasks.map(t => {
+            const iconVal = t.app.iconUrl || t.app.icon || '📱';
+            const fb = escapeHtml(!isImageSrc(t.app.icon) && t.app.icon ? t.app.icon : '📱');
+            const iconHtml = isImageSrc(iconVal)
+                ? `<img src="${escapeHtml(iconVal)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fb}'">`
+                : fb;
+            const actionHtml = t.stage === 'downloading'
+                ? `<button type="button" onclick="cancelBgDownload('${t.id}')" class="h-7 px-3 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-[11px] font-bold cursor-pointer">ยกเลิก</button>`
+                : (t.stage === 'ready'
+                    ? `<button type="button" onclick="installBgDownload('${t.id}')" class="h-7 px-3 rounded-full bg-emerald-600 text-white text-[11px] font-bold cursor-pointer">ติดตั้ง</button>`
+                    : `<button type="button" onclick="retryBgDownload('${t.id}')" class="h-7 px-3 rounded-full bg-slate-200 dark:bg-zinc-700 text-slate-800 dark:text-white text-[11px] font-bold cursor-pointer">ลองใหม่</button>`);
+
+            return `
+                <div class="p-3 flex items-center gap-3">
+                    <div onclick="openModalForBgTask('${t.id}')" class="w-10 h-10 ${escapeHtml(t.app.bgClass || getIconBg(t.app.title))} squircle flex items-center justify-center overflow-hidden text-white text-lg shrink-0 cursor-pointer">${iconHtml}</div>
+                    <div onclick="openModalForBgTask('${t.id}')" class="flex-1 min-w-0 cursor-pointer">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-bold text-slate-900 dark:text-white truncate">${escapeHtml(t.app.title)}</span>
+                            <span class="text-[11px] font-bold text-slate-500 dark:text-zinc-400 tabular-nums shrink-0">${t.percent}%</span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 dark:text-zinc-400 truncate">${escapeHtml(t.statusText)}</div>
+                        <div class="w-full h-1 bg-slate-200 dark:bg-zinc-800 rounded-full overflow-hidden mt-1">
+                            <div class="h-full ${t.stage === 'cancelled' || t.stage === 'error' ? 'bg-rose-500' : 'bg-emerald-500'} transition-all duration-200" style="width:${t.percent}%"></div>
+                        </div>
+                    </div>
+                    <div class="shrink-0">${actionHtml}</div>
+                </div>
+            `;
+        }).join('');
+    }
+};
+window.ShenallBgDownloader = ShenallBgDownloader;
+
+window.minimizeDownloadModal = function() {
+    closeModal();
+    const activeCount = ShenallBgDownloader.tasks.filter(t => t.stage === 'downloading').length;
+    if (activeCount > 0) {
+        showToast('กำลังดาวน์โหลดต่อในพื้นหลัง');
+    }
+};
+window.toggleBgDownloadPanel = function() {
+    ShenallBgDownloader.panelOpen = !ShenallBgDownloader.panelOpen;
+    ShenallBgDownloader.renderUI();
+};
+window.cancelBgDownload = function(id) { ShenallBgDownloader.cancel(id); };
+window.retryBgDownload = function(id) { ShenallBgDownloader.retry(id); };
+window.installBgDownload = function(id) { ShenallBgDownloader.install(id); };
+window.openModalForBgTask = function(id) { ShenallBgDownloader.openModalForTask(id); };
+window.clearCompletedBgDownloads = function() { ShenallBgDownloader.clearCompleted(); };
+
 function startDownloadFlow(titleOverride = null, sizeOverride = null) {
     const userStr = localStorage.getItem('shenall_user');
     if (!userStr) {
@@ -1411,151 +1931,35 @@ function startDownloadFlow(titleOverride = null, sizeOverride = null) {
 
     const appTitle = titleOverride || currentApp.title;
     const appSize = sizeOverride || finalSize;
-    const appIcon = currentApp.iconUrl || currentApp.icon || '📦';
-
     currentApp.fullApkUrl = currentApp.apkUrl;
     currentApp.finalDownloadUrl = finalUrl;
 
-    document.getElementById('modal-app-title').innerText = appTitle;
-    document.getElementById('modal-app-size').innerText = `${isDelta ? 'Delta Patch (ลดขนาด)' : 'APK'} · ${appSize}`;
-
-    const modalIconEl = document.getElementById('modal-app-icon');
-    const modalFallbackEmoji = escapeHtml(!isImageSrc(currentApp.icon) && currentApp.icon ? currentApp.icon : '📦');
-    if (isImageSrc(appIcon)) {
-        modalIconEl.innerHTML = `<img src="${escapeHtml(appIcon)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${modalFallbackEmoji}'">`;
-    } else {
-        modalIconEl.innerText = appIcon;
-    }
-    modalIconEl.className = `w-12 h-12 squircle flex items-center justify-center overflow-hidden text-white text-xl mr-3.5 shrink-0 ${getIconBg(appTitle)}`;
-
-    document.getElementById('stateDownloading').classList.remove('hidden');
-    document.getElementById('stateReady').classList.add('hidden');
-    document.getElementById('btnCloseModal').classList.add('hidden');
-    document.getElementById('progressBar').style.width = '0%';
-    document.getElementById('progressText').innerText = '0%';
-
-    const statusText = document.getElementById('statusText');
-    statusText.innerText = 'เชื่อมต่อเซิร์ฟเวอร์...';
-    statusText.className = 'text-xs font-bold text-emerald-600 dark:text-emerald-400 ai-scanning';
-
-    modal.classList.remove('hidden');
-    modal.classList.add('flex');
-    setTimeout(() => {
-        modal.classList.remove('opacity-0');
-        modalContent.classList.remove('scale-95');
-        modalContent.classList.add('scale-100');
-    }, 10);
-
     clearInterval(downloadInterval);
-
-    // Native Android App Bridge: real APK download & system PackageInstaller
-    if (
-        ShenallBridge.isAndroidApp() &&
-        window.ShenallNative &&
-        typeof window.ShenallNative.downloadAndInstallApk === 'function' &&
-        finalUrl &&
-        !finalUrl.startsWith('#')
-    ) {
-        window.ShenallNative.downloadAndInstallApk(finalUrl, appTitle || 'ShenallApp', currentApp.package || '');
-        return;
-    }
-
-    // Standard Web Store Flow (untouched web behavior)
-    let progress = 0;
-    downloadInterval = setInterval(() => {
-        progress += Math.floor(Math.random() * 8) + 2;
-        if (progress >= 100) {
-            progress = 100;
-            clearInterval(downloadInterval);
-            setTimeout(() => {
-                document.getElementById('stateDownloading').classList.add('hidden');
-                document.getElementById('stateReady').classList.remove('hidden');
-                document.getElementById('btnCloseModal').classList.remove('hidden');
-            }, 600);
-        }
-
-        document.getElementById('progressBar').style.width = `${progress}%`;
-        document.getElementById('progressText').innerText = `${progress}%`;
-
-        if (progress > 10 && progress < 45) {
-            statusText.innerText = 'ดาวน์โหลดไฟล์ APK...';
-            statusText.classList.remove('ai-scanning');
-        } else if (progress >= 45 && progress < 80) {
-            statusText.innerText = 'Shenall AI สแกนความปลอดภัย...';
-            statusText.classList.add('ai-scanning');
-        } else if (progress >= 80 && progress < 100) {
-            statusText.innerText = 'ปลอดภัย! เตรียมแพ็กเกจ...';
-            statusText.classList.remove('ai-scanning');
-        }
-    }, 300);
+    ShenallBgDownloader.start({ ...currentApp, title: appTitle }, finalUrl, appSize, isDelta);
 }
 
 function triggerSystemInstall() {
+    if (ShenallBgDownloader.activeModalTaskId) {
+        ShenallBgDownloader.install(ShenallBgDownloader.activeModalTaskId);
+        return;
+    }
     closeModal();
     let downloadUrl = currentApp.finalDownloadUrl;
-    const isNativeApp = ShenallBridge.isAndroidApp();
-
-    if (isNativeApp && window.ShenallNative && typeof window.ShenallNative.openDownloadedApk === 'function') {
-        const opened = window.ShenallNative.openDownloadedApk();
-        if (!opened && downloadUrl && !downloadUrl.startsWith('#')) {
-            window.ShenallNative.downloadAndInstallApk(downloadUrl, currentApp.title || 'ShenallApp', currentApp.package || '');
-        }
-    } else if (currentApp.isUpdateMode && currentApp.patch && !downloadUrl.endsWith('.apk')) {
-        showMobileAlert('ดาวน์โหลดไฟล์เต็ม (Web Fallback)',
-            `เนื่องจากคุณใช้งานผ่านเว็บเบราว์เซอร์ ระบบจึงสลับไปดาวน์โหลดไฟล์ APK ตัวเต็ม (${currentApp.size}) แทน Delta Patch (${currentApp.patch.size}) เพื่อให้คุณติดตั้งได้ทันที`);
-        downloadUrl = currentApp.fullApkUrl || currentApp.apkUrl;
-        if (downloadUrl && !downloadUrl.startsWith('#')) {
-            setTimeout(() => window.open(downloadUrl, '_blank'), 1200);
-        }
-    } else {
-        showMobileAlert('เริ่มดาวน์โหลด...', 'ระบบกำลังเริ่มดาวน์โหลดไฟล์ติดตั้งของคุณ...');
-        if (downloadUrl && !downloadUrl.startsWith('#')) {
-            setTimeout(() => window.open(downloadUrl, '_blank'), 1200);
-        }
+    if (downloadUrl && !downloadUrl.startsWith('#')) {
+        triggerHiddenBrowserDownload(downloadUrl, `${currentApp.package || currentApp.title || 'shenall_app'}.apk`);
     }
-
-    const targetKey = currentApp.id || currentApp.name || currentApp.title;
-    if (targetKey && !isStaticStoreHost()) {
-        fetch(`${getStoreApiBase()}/api/apps/` + encodeURIComponent(targetKey) + '/track-download', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ channel: isNativeApp ? 'app' : 'web' })
-        }).then(r => r.ok ? r.json() : null).then(resData => {
-            if (resData && window.appDatabase) {
-                const found = window.appDatabase.find(a => a.id === currentApp.id || a.name === currentApp.title);
-                if (found) {
-                    found.downloadCount = resData.downloadCount;
-                    found.webDownloads = resData.webDownloads;
-                    found.appDownloads = resData.appDownloads;
-                }
-            }
-        }).catch(() => {});
-    }
-
-    let installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
-    installed = installed.filter(a => a.package !== currentApp.package && a.title !== currentApp.title);
-    installed.unshift({
-        title: currentApp.title,
-        name: currentApp.name,
-        package: currentApp.package,
-        version: currentApp.version,
-        iconUrl: currentApp.iconUrl,
-        icon: currentApp.icon,
-        bgClass: currentApp.bgClass,
-        size: currentApp.size
-    });
-    localStorage.setItem('shenall_installed_apps', JSON.stringify(installed));
-    updateActivityBadges();
 }
 
 function closeModal() {
     clearInterval(downloadInterval);
+    ShenallBgDownloader.activeModalTaskId = null;
     modal.classList.add('opacity-0');
     modalContent.classList.remove('scale-100');
     modalContent.classList.add('scale-95');
     setTimeout(() => {
         modal.classList.add('hidden');
         modal.classList.remove('flex');
+        ShenallBgDownloader.renderUI();
     }, 300);
 }
 

@@ -28,7 +28,7 @@ export default defineConfig(() => {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
           if (fs.existsSync(distDir)) {
-            for (const file of ['script.js', 'console.html', 'console.js', 'veloid-auth.js']) {
+            for (const file of ['script.js', 'console.html', 'console.js', 'veloid-auth.js', 'sw-download.js']) {
               const srcFile = path.resolve(rootDir, file);
               if (fs.existsSync(srcFile)) {
                 fs.cpSync(srcFile, path.resolve(distDir, file), {force: true});

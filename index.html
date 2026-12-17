@@ -515,7 +515,7 @@
         <!-- INSTALL / DOWNLOAD MODAL -->
         <div id="shenallModal" class="fixed inset-0 bg-slate-950/60 backdrop-blur-md hidden flex-col items-center justify-center z-50 px-4 opacity-0 transition-opacity duration-200">
             <div class="bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 w-full max-w-md rounded-[28px] shadow-2xl p-6 relative transform scale-95 transition-transform duration-200" id="modalContent">
-                <button type="button" id="btnCloseModal" onclick="closeModal()" aria-label="ปิดหน้าต่าง" class="absolute top-4 right-4 text-slate-400 hover:text-slate-700 dark:hover:text-white hidden bg-slate-100 dark:bg-zinc-800 rounded-full p-2 cursor-pointer">
+                <button type="button" id="btnCloseModal" onclick="minimizeDownloadModal()" aria-label="พับลงพื้นหลัง" class="absolute top-4 right-4 text-slate-400 hover:text-slate-700 dark:hover:text-white bg-slate-100 dark:bg-zinc-800 rounded-full p-2 cursor-pointer">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M6 18L18 6M6 6l12 12"></path></svg>
                 </button>
                 <div class="text-center mb-5">
@@ -536,7 +536,10 @@
                     <div class="progress-bar-container mb-3">
                         <div id="progressBar" class="progress-bar-fill"></div>
                     </div>
-                    <p class="text-[11px] text-center text-slate-400 dark:text-zinc-500">ห้ามสลับแอปหรือปิดหน้าต่างนี้</p>
+                    <p id="downloadHintText" class="text-[11px] text-center text-slate-400 dark:text-zinc-500 mb-4">สามารถพับหน้าต่างเพื่อใช้งานส่วนอื่นต่อได้ระหว่างดาวน์โหลด</p>
+                    <button type="button" id="btnMinimizeDownload" onclick="minimizeDownloadModal()" class="w-full h-11 bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-100 font-bold rounded-2xl transition-colors text-xs cursor-pointer">
+                        ดาวน์โหลดต่อในพื้นหลัง
+                    </button>
                 </div>
                 <div id="stateReady" class="hidden text-center pb-1">
                     <div class="w-14 h-14 bg-emerald-100 dark:bg-emerald-950/70 rounded-full flex items-center justify-center mx-auto mb-3">
@@ -610,6 +613,31 @@
                 </div>
 
                 <button type="button" onclick="closeLanguageModal()" class="w-full mt-5 h-11 rounded-2xl font-bold text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 text-sm cursor-pointer">ปิด</button>
+            </div>
+        </div>
+
+        <!-- FLOATING BACKGROUND DOWNLOAD MANAGER -->
+        <div id="bgDownloadDock" class="fixed bottom-16 md:bottom-5 left-3 right-3 md:left-auto md:right-5 md:w-96 z-40 hidden">
+            <div id="bgDownloadPanel" class="hidden mb-2.5 rounded-[24px] shenall-surface shadow-2xl border border-slate-900/10 dark:border-white/10 overflow-hidden">
+                <div class="px-4 py-3 border-b border-slate-900/[0.06] dark:border-white/[0.07] flex items-center justify-between bg-slate-50/90 dark:bg-zinc-900/90">
+                    <div class="text-xs font-extrabold text-slate-950 dark:text-white">คิวดาวน์โหลดพื้นหลัง</div>
+                    <button type="button" onclick="clearCompletedBgDownloads()" class="text-[11px] font-bold text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white cursor-pointer">ล้างรายการเสร็จแล้ว</button>
+                </div>
+                <div id="bgDownloadQueueList" class="max-h-64 overflow-y-auto divide-y divide-slate-900/[0.06] dark:divide-white/[0.07]"></div>
+            </div>
+            <div onclick="toggleBgDownloadPanel()" class="rounded-2xl shenall-glass border border-slate-900/10 dark:border-white/15 shadow-xl px-3.5 py-2.5 flex items-center gap-3 cursor-pointer shenall-press">
+                <div id="bgDockIcon" class="w-10 h-10 bg-emerald-600 squircle flex items-center justify-center overflow-hidden text-white text-lg shrink-0">⬇️</div>
+                <div class="flex-1 min-w-0">
+                    <div class="flex items-center justify-between gap-2">
+                        <div id="bgDockTitle" class="text-xs font-bold text-slate-950 dark:text-white truncate">กำลังดาวน์โหลด...</div>
+                        <div id="bgDockPercent" class="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">0%</div>
+                    </div>
+                    <div id="bgDockSubtitle" class="text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">ดาวน์โหลดในพื้นหลัง</div>
+                    <div class="w-full h-1.5 bg-slate-200 dark:bg-zinc-800 rounded-full overflow-hidden mt-1.5">
+                        <div id="bgDockProgressBar" class="h-full bg-emerald-500 transition-all duration-200" style="width: 0%"></div>
+                    </div>
+                </div>
+                <svg id="bgDockChevron" class="w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 15l7-7 7 7"></path></svg>
             </div>
         </div>
 

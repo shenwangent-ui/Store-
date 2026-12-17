@@ -37,6 +37,8 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
@@ -92,8 +94,8 @@ import com.shenall.store.BuildConfig
 import com.shenall.store.R
 import com.shenall.store.data.StoreRepository
 import com.shenall.store.model.AppReview
+import com.shenall.store.model.BackgroundDownloadTask
 import com.shenall.store.model.DeveloperProfile
-import com.shenall.store.model.DownloadState
 import com.shenall.store.model.MainTab
 import com.shenall.store.model.StoreApp
 import com.shenall.store.model.UserSession
@@ -113,13 +115,16 @@ fun ShenallStoreRoot(
     userSession: UserSession?,
     developerProfile: DeveloperProfile?,
     darkMode: Boolean,
-    downloadState: DownloadState,
+    downloadTasks: List<BackgroundDownloadTask>,
+    focusedDownloadTaskId: String?,
     selectedApp: StoreApp?,
     onSelectApp: (StoreApp?) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onStartInstall: (StoreApp, String) -> Unit,
+    onFocusDownloadTask: (String?) -> Unit,
+    onCancelDownloadTask: (String) -> Unit,
+    onClearCompletedDownloads: () -> Unit,
     onTriggerApkIntent: (File) -> Unit,
-    onDismissDownload: () -> Unit,
     onLaunchApp: (String) -> Unit,
     onStartVeloIdLogin: () -> Unit,
     onGuestLogin: () -> Unit,
@@ -153,12 +158,26 @@ fun ShenallStoreRoot(
             }
         },
         bottomBar = {
-            if (selectedApp == null) {
-                ShenallBottomDock(
-                    currentTab = currentTab,
-                    updatesCount = updatesCount,
-                    onSelectTab = { currentTab = it }
-                )
+            Column {
+                val showMiniBar = downloadTasks.isNotEmpty() && (focusedDownloadTaskId == null || downloadTasks.size > 1)
+                if (showMiniBar) {
+                    BackgroundDownloadsDock(
+                        repository = repository,
+                        tasks = downloadTasks,
+                        onFocusTask = { onFocusDownloadTask(it.id) },
+                        onCancelTask = onCancelDownloadTask,
+                        onRetryTask = { onStartInstall(it.app, it.arch) },
+                        onInstallTask = { it.apkFile?.let(onTriggerApkIntent) },
+                        onClearCompleted = onClearCompletedDownloads
+                    )
+                }
+                if (selectedApp == null) {
+                    ShenallBottomDock(
+                        currentTab = currentTab,
+                        updatesCount = updatesCount,
+                        onSelectTab = { currentTab = it }
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -239,12 +258,15 @@ fun ShenallStoreRoot(
         }
     }
 
-    if (downloadState.app != null) {
+    val focusedTask = downloadTasks.firstOrNull { it.id == focusedDownloadTaskId }
+    if (focusedTask != null) {
         DownloadInstallDialog(
             repository = repository,
-            state = downloadState,
+            task = focusedTask,
             onTriggerInstall = onTriggerApkIntent,
-            onDismiss = onDismissDownload
+            onMinimize = { onFocusDownloadTask(null) },
+            onCancel = { onCancelDownloadTask(focusedTask.id) },
+            onRetry = { onStartInstall(focusedTask.app, focusedTask.arch) }
         )
     }
 }
@@ -1933,16 +1955,182 @@ private fun TechSpecRow(title: String, value: String, mono: Boolean = false) {
 }
 
 @Composable
+private fun BackgroundDownloadsDock(
+    repository: StoreRepository,
+    tasks: List<BackgroundDownloadTask>,
+    onFocusTask: (BackgroundDownloadTask) -> Unit,
+    onCancelTask: (String) -> Unit,
+    onRetryTask: (BackgroundDownloadTask) -> Unit,
+    onInstallTask: (BackgroundDownloadTask) -> Unit,
+    onClearCompleted: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val activeTasks = tasks.filter { it.stage == "downloading" }
+    val lead = activeTasks.firstOrNull() ?: tasks.firstOrNull() ?: return
+    val leadIconUrl = repository.resolveAssetUrl(lead.app.iconUrl)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (expanded) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "คิวดาวน์โหลดพื้นหลัง (${tasks.size})",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    TextButton(onClick = onClearCompleted) {
+                        Text("ล้างที่เสร็จแล้ว", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    tasks.forEach { t ->
+                        val tIcon = repository.resolveAssetUrl(t.app.iconUrl)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.background)
+                                .clickable { onFocusTask(t) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ShenallAppSquircle(
+                                iconUrl = tIcon,
+                                emojiIcon = t.app.icon,
+                                appName = t.app.name,
+                                bgClass = t.app.bgClass,
+                                cookieHeader = repository.cookieForUrl(tIcon),
+                                size = 38.dp,
+                                cornerRadius = 11.dp,
+                                fallbackAssetUri = repository.findCachedAssetUri(t.app.iconUrl)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(t.app.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(t.statusText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(4.dp))
+                                LinearProgressIndicator(
+                                    progress = { (t.percent / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(99.dp)),
+                                    color = if (t.stage == "error" || t.stage == "cancelled") ShenallColors.RoseAlert else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            when (t.stage) {
+                                "downloading" -> TextButton(onClick = { onCancelTask(t.id) }) {
+                                    Text("ยกเลิก", color = ShenallColors.RoseAlert, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                "ready" -> Button(
+                                    onClick = { onInstallTask(t) },
+                                    shape = RoundedCornerShape(99.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Text("ติดตั้ง", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                else -> TextButton(onClick = { onRetryTask(t) }) {
+                                    Text("ลองใหม่", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ShenallAppSquircle(
+                    iconUrl = leadIconUrl,
+                    emojiIcon = lead.app.icon,
+                    appName = lead.app.name,
+                    bgClass = lead.app.bgClass,
+                    cookieHeader = repository.cookieForUrl(leadIconUrl),
+                    size = 38.dp,
+                    cornerRadius = 11.dp,
+                    fallbackAssetUri = repository.findCachedAssetUri(lead.app.iconUrl)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            text = if (activeTasks.size > 1) "${lead.app.name} (+${activeTasks.size - 1} คิว)" else lead.app.name,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (lead.stage == "ready") "พร้อมติดตั้ง" else "${lead.percent}%",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(
+                        lead.statusText,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { (lead.percent / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(99.dp)),
+                        color = if (lead.stage == "error" || lead.stage == "cancelled") ShenallColors.RoseAlert else MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = "คิวดาวน์โหลด",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun DownloadInstallDialog(
     repository: StoreRepository,
-    state: DownloadState,
+    task: BackgroundDownloadTask,
     onTriggerInstall: (File) -> Unit,
-    onDismiss: () -> Unit
+    onMinimize: () -> Unit,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit
 ) {
-    val app = state.app ?: return
+    val app = task.app
     val iconUrl = repository.resolveAssetUrl(app.iconUrl)
 
-    Dialog(onDismissRequest = { if (state.stage != "downloading") onDismiss() }) {
+    Dialog(onDismissRequest = onMinimize) {
         Card(
             shape = RoundedCornerShape(26.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1950,7 +2138,21 @@ private fun DownloadInstallDialog(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("SHENALL.", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onBackground)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "SHENALL.",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                    IconButton(
+                        onClick = onMinimize,
+                        modifier = Modifier.align(Alignment.CenterEnd).size(28.dp)
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "พับลงพื้นหลัง", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
 
                 Row(
@@ -1979,7 +2181,7 @@ private fun DownloadInstallDialog(
                 }
 
                 Spacer(Modifier.height(16.dp))
-                when (state.stage) {
+                when (task.stage) {
                     "ready" -> {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(42.dp))
                         Spacer(Modifier.height(8.dp))
@@ -1987,7 +2189,7 @@ private fun DownloadInstallDialog(
                         Text("กดปุ่มด้านล่างเพื่อติดตั้งลงบนเครื่อง", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(14.dp))
                         Button(
-                            onClick = { state.apkFile?.let(onTriggerInstall) },
+                            onClick = { task.apkFile?.let(onTriggerInstall) },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().height(46.dp)
                         ) {
@@ -1995,27 +2197,44 @@ private fun DownloadInstallDialog(
                         }
                     }
 
-                    "error" -> {
-                        Text(state.statusText, color = ShenallColors.RoseAlert, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    "error", "cancelled" -> {
+                        Text(task.statusText, color = ShenallColors.RoseAlert, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         Spacer(Modifier.height(14.dp))
-                        Button(onClick = onDismiss, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                            Text("ปิดหน้าต่าง")
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onMinimize, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
+                                Text("ปิด")
+                            }
+                            Button(onClick = onRetry, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
+                                Text("ลองใหม่")
+                            }
                         }
                     }
 
                     else -> {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(state.statusText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text("${state.percent}%", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(task.statusText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text("${task.percent}%", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                         }
                         Spacer(Modifier.height(8.dp))
                         LinearProgressIndicator(
-                            progress = { (state.percent / 100f).coerceIn(0f, 1f) },
+                            progress = { (task.percent / 100f).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp)),
                             color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(Modifier.height(10.dp))
-                        Text("กำลังดาวน์โหลดไฟล์ติดตั้ง...", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("กำลังดาวน์โหลดต่อแม้สลับแอปหรือพับหน้าต่าง", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(14.dp))
+                        OutlinedButton(
+                            onClick = onMinimize,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
+                        ) {
+                            Text("ดาวน์โหลดต่อในพื้นหลัง", fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(onClick = onCancel) {
+                            Text("ยกเลิกการดาวน์โหลด", color = ShenallColors.RoseAlert, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
