@@ -109,7 +109,8 @@ class StoreRepository(private val context: Context) {
         if (clean.startsWith("http://")) {
             return "https://" + clean.removePrefix("http://")
         }
-        val path = if (clean.startsWith("/")) clean else "/$clean"
+        val normalized = clean.removePrefix(".")
+        val path = if (normalized.startsWith("/")) normalized else "/$normalized"
         return "$activeBaseUrl$path"
     }
 
@@ -161,12 +162,18 @@ class StoreRepository(private val context: Context) {
     }
 
     fun fetchStoreApps(): FetchAppsResult {
-        val res = executeHttp("$activeBaseUrl/api/apps")
-        if (res.code == 200 && res.body.trimStart().startsWith("[")) {
-            val parsed = parseAppsJson(res.body)
-            if (parsed.isNotEmpty()) {
-                prefs.edit().putString(KEY_CACHED_APPS, res.body).apply()
-                return FetchAppsResult(parsed, SyncStatus.LIVE_SYNCED, activeBaseUrl)
+        val candidates = listOf(
+            "$activeBaseUrl/api/apps",
+            "$activeBaseUrl/asset/data/store_catalog.json"
+        )
+        for (endpoint in candidates) {
+            val res = executeHttp(endpoint)
+            if (res.code == 200 && res.body.trimStart().startsWith("[")) {
+                val parsed = parseAppsJson(res.body)
+                if (parsed.isNotEmpty()) {
+                    prefs.edit().putString(KEY_CACHED_APPS, res.body).apply()
+                    return FetchAppsResult(parsed, SyncStatus.LIVE_SYNCED, activeBaseUrl)
+                }
             }
         }
 

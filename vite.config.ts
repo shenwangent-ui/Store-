@@ -4,6 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+const rootDir = import.meta.dirname;
+
 export default defineConfig(() => {
   return {
     plugins: [
@@ -19,24 +21,24 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(rootDir, 'dist');
+          const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
           if (fs.existsSync(distDir)) {
             for (const file of ['script.js', 'console.html', 'console.js', 'veloid-auth.js']) {
-              const srcFile = path.resolve(__dirname, file);
+              const srcFile = path.resolve(rootDir, file);
               if (fs.existsSync(srcFile)) {
                 fs.cpSync(srcFile, path.resolve(distDir, file), {force: true});
               }
             }
-            const assetDir = path.resolve(__dirname, 'asset');
+            const assetDir = path.resolve(rootDir, 'asset');
             if (fs.existsSync(assetDir)) {
               fs.cpSync(assetDir, path.resolve(distDir, 'asset'), {recursive: true, force: true});
             }
-            const outputCss = path.resolve(__dirname, 'src/output.css');
+            const outputCss = path.resolve(rootDir, 'src/output.css');
             if (fs.existsSync(outputCss)) {
               fs.mkdirSync(path.resolve(distDir, 'src'), {recursive: true});
               fs.cpSync(outputCss, path.resolve(distDir, 'src/output.css'), {force: true});
@@ -47,7 +49,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(rootDir, '.'),
       },
     },
     server: {

@@ -16,7 +16,22 @@ function escapeHtml(value) {
 function isImageSrc(value) {
     if (typeof value !== 'string') return false;
     const trimmed = value.trim();
-    return /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('data:image/');
+    return /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('./') || trimmed.startsWith('asset/') || trimmed.startsWith('data:image/');
+}
+
+function getStoreApiBase() {
+    try {
+        const custom = (localStorage.getItem('shenall_api_base') || '').trim().replace(/\/+$/, '');
+        if (/^https?:\/\//i.test(custom)) return custom;
+    } catch {}
+    return '';
+}
+
+function isStaticStoreHost() {
+    if (window.__shenallStaticHost) return true;
+    if (getStoreApiBase()) return false;
+    const host = (window.location.hostname || '').toLowerCase();
+    return host.endsWith('.github.io') || host === 'shenweb.swplayer.online';
 }
 
 const ShenallBridge = {
@@ -295,16 +310,18 @@ async function loadStoreDeveloperProfileSection(user) {
         }
     } catch {}
 
-    try {
-        const res = await fetch(`/api/developers/${encodeURIComponent(user.email)}`);
-        if (res.ok) {
-            const data = await res.json();
-            if (data && data.brandName) {
-                profile = data;
-                localStorage.setItem('shenall_dev_profile_' + user.email, JSON.stringify(data));
+    if (!isStaticStoreHost()) {
+        try {
+            const res = await fetch(`${getStoreApiBase()}/api/developers/${encodeURIComponent(user.email)}`);
+            if (res.ok) {
+                const data = await res.json();
+                if (data && data.brandName) {
+                    profile = data;
+                    localStorage.setItem('shenall_dev_profile_' + user.email, JSON.stringify(data));
+                }
             }
-        }
-    } catch {}
+        } catch {}
+    }
 
     if (!profile) {
         devSection.classList.remove('hidden');
@@ -373,9 +390,9 @@ async function syncUserProfileWithBackend() {
     const userStr = localStorage.getItem('shenall_user');
     if (userStr) {
         const user = JSON.parse(userStr);
-        if (user.email) { // ต้องมีอีเมลจึงจะซิงก์ได้
+        if (user.email && !isStaticStoreHost()) { // ต้องมีอีเมลจึงจะซิงก์ได้
             try {
-                await fetch('/api/users/sync', {
+                await fetch(`${getStoreApiBase()}/api/users/sync`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ email: user.email, name: user.name, avatar: user.avatar })
@@ -956,8 +973,13 @@ function showLegalPage(type, preventPushState = false) {
     if (type === 'rules') {
         titleEl.innerText = 'กฎมาตรฐาน & บทลงโทษ';
         contentEl.innerHTML = '<div class="text-center text-xs text-slate-400 py-6">กำลังโหลดกฎมาตรฐานและบทลงโทษ...</div>';
-        fetch('/api/rules')
-            .then(r => r.json())
+        const rulesFetcher = isStaticStoreHost()
+            ? fetch('./asset/data/rules_catalog.json').then(r => r.json())
+            : fetch(`${getStoreApiBase()}/api/rules`)
+                .then(r => (r.ok ? r.json() : Promise.reject(new Error('Rules API error'))))
+                .catch(() => fetch('./asset/data/rules_catalog.json').then(r => r.json()));
+
+        rulesFetcher
             .then(data => {
                 const rules = Array.isArray(data.rules) ? data.rules : [];
                 const penalties = Array.isArray(data.penalties) ? data.penalties : [];
@@ -1493,8 +1515,8 @@ function triggerSystemInstall() {
     }
 
     const targetKey = currentApp.id || currentApp.name || currentApp.title;
-    if (targetKey) {
-        fetch('/api/apps/' + encodeURIComponent(targetKey) + '/track-download', {
+    if (targetKey && !isStaticStoreHost()) {
+        fetch(`${getStoreApiBase()}/api/apps/` + encodeURIComponent(targetKey) + '/track-download', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ channel: isNativeApp ? 'app' : 'web' })
@@ -1924,8 +1946,8 @@ function submitReview() {
 
     // 🌟 ส่งยอดรีวิวและคะแนนจริงไปที่ Backend เพื่อให้ AI 2 รวมคำนวณอันดับ
     const targetKey = currentApp.id || currentApp.name || currentApp.title;
-    if (targetKey) {
-        fetch('/api/apps/' + encodeURIComponent(targetKey) + '/reviews', {
+    if (targetKey && !isStaticStoreHost()) {
+        fetch(`${getStoreApiBase()}/api/apps/` + encodeURIComponent(targetKey) + '/reviews', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ rating: selectedStarRating, author: authorName, text })

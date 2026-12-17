@@ -665,7 +665,12 @@ async function loadGuideRules() {
     const box = document.getElementById('console-rules-container');
     if (!box) return;
     try {
-        const res = await fetch(`${API_BASE_URL}/api/rules`);
+        const host = (window.location.hostname || '').toLowerCase();
+        const isStatic = !API_BASE_URL && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
+        let res = isStatic ? null : await fetch(`${API_BASE_URL}/api/rules`).catch(() => null);
+        if (!res || !res.ok) {
+            res = await fetch('./asset/data/rules_catalog.json');
+        }
         if (!res.ok) throw new Error('Failed to load rules');
         const data = await res.json();
         const rules = Array.isArray(data.rules) ? data.rules : [];
@@ -1509,13 +1514,21 @@ async function loadDeveloperApps(email) {
     container.innerHTML = '<div class="text-center py-8 text-sm text-gray-500">กำลังโหลดข้อมูล...</div>';
 
     try {
-        const [appsRes, aiStatusRes, aiOverviewRes] = await Promise.all([
-            fetch(`${API_BASE_URL}/api/apps`),
-            fetch(`${API_BASE_URL}/api/ai-manager/status`).catch(() => null),
-            fetch(`${API_BASE_URL}/api/ai-agents/overview`).catch(() => null),
-        ]);
-        if (!appsRes.ok) throw new Error('Failed to load apps');
-        const allApps = await appsRes.json();
+        const host = (window.location.hostname || '').toLowerCase();
+        const isStatic = !API_BASE_URL && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
+        const [appsRes, aiStatusRes, aiOverviewRes] = isStatic
+            ? [await fetch('./asset/data/store_catalog.json'), null, null]
+            : await Promise.all([
+                fetch(`${API_BASE_URL}/api/apps`).catch(() => fetch('./asset/data/store_catalog.json')),
+                fetch(`${API_BASE_URL}/api/ai-manager/status`).catch(() => null),
+                fetch(`${API_BASE_URL}/api/ai-agents/overview`).catch(() => null),
+            ]);
+        let finalAppsRes = appsRes;
+        if (!finalAppsRes || !finalAppsRes.ok) {
+            finalAppsRes = await fetch('./asset/data/store_catalog.json');
+        }
+        if (!finalAppsRes.ok) throw new Error('Failed to load apps');
+        const allApps = await finalAppsRes.json();
         const aiStatus = aiStatusRes && aiStatusRes.ok ? await aiStatusRes.json() : null;
         const aiOverview = aiOverviewRes && aiOverviewRes.ok ? await aiOverviewRes.json() : null;
 

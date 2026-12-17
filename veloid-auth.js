@@ -78,23 +78,34 @@
             let origin = DEFAULT_ORIGIN;
             let redirectUriOverride = '';
 
+            const host = (window.location.hostname || '').toLowerCase();
+            let customApiBase = '';
             try {
-                const srvRes = await fetchWithTimeout('/api/oauth/config', { method: 'GET' }, 2500);
-                if (srvRes.ok) {
-                    const srvData = await srvRes.json();
-                    if (srvData.veloidClientId) clientId = srvData.veloidClientId;
-                    if (srvData.veloidDiscoveryUrl && /^https?:\/\/\S+$/i.test(srvData.veloidDiscoveryUrl)) {
-                        discoveryUrl = srvData.veloidDiscoveryUrl;
+                const saved = (localStorage.getItem('shenall_api_base') || '').trim().replace(/\/+$/, '');
+                if (/^https?:\/\//i.test(saved)) customApiBase = saved;
+            } catch {}
+            const isStaticHost = !customApiBase && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
+
+            if (!isStaticHost) {
+                try {
+                    const srvRes = await fetchWithTimeout(`${customApiBase}/api/oauth/config`, { method: 'GET' }, 2500);
+                    const srvCt = (srvRes.headers.get('content-type') || '').toLowerCase();
+                    if (srvRes.ok && srvCt.includes('application/json')) {
+                        const srvData = await srvRes.json();
+                        if (srvData.veloidClientId) clientId = srvData.veloidClientId;
+                        if (srvData.veloidDiscoveryUrl && /^https?:\/\/\S+$/i.test(srvData.veloidDiscoveryUrl)) {
+                            discoveryUrl = srvData.veloidDiscoveryUrl;
+                        }
+                        if (srvData.veloidOrigin && /^https?:\/\/\S+$/i.test(srvData.veloidOrigin)) {
+                            origin = srvData.veloidOrigin;
+                        }
+                        if (srvData.veloidRedirectUri && /^https?:\/\/\S+$/i.test(srvData.veloidRedirectUri)) {
+                            redirectUriOverride = srvData.veloidRedirectUri;
+                        }
                     }
-                    if (srvData.veloidOrigin && /^https?:\/\/\S+$/i.test(srvData.veloidOrigin)) {
-                        origin = srvData.veloidOrigin;
-                    }
-                    if (srvData.veloidRedirectUri && /^https?:\/\/\S+$/i.test(srvData.veloidRedirectUri)) {
-                        redirectUriOverride = srvData.veloidRedirectUri;
-                    }
+                } catch {
+                    // Use defaults cleanly
                 }
-            } catch {
-                // Use defaults cleanly
             }
 
             let authorizationEndpoint = `${origin}/authorize`;
@@ -484,14 +495,7 @@
         }
     }
 
-    // Preload discovery endpoints quietly on load
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', () => {
-            loadConfig().catch(() => {});
-        });
-    } else {
-        loadConfig().catch(() => {});
-    }
+    // OAuth discovery config is loaded lazily inside loadConfig() when user starts sign-in.
 
     global.VeloIDAuth = {
         CLIENT_ID: DEFAULT_CLIENT_ID,
