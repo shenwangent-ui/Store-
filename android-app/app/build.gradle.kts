@@ -37,9 +37,19 @@ android {
         kotlinCompilerExtensionVersion = "1.5.14"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file("shenall-release.jks")
+            storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "shenall2026"
+            keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "shenall-key"
+            keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: "shenall2026"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

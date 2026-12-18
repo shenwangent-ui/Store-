@@ -25,14 +25,18 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Shenall Store Debug APK
+      - name: Build Shenall Store Release APK (Signed)
         working-directory: android-app
         env:
           SHENALL_BASE_URL: ${{ vars.SHENALL_BASE_URL }}
-        run: gradle assembleDebug --no-daemon
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
 
-      - name: Upload ShenallStore-debug.apk
+      - name: Upload ShenallStore-release.apk
         uses: actions/upload-artifact@v4
         with:
-          name: ShenallStore-debug-apk
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          name: ShenallStore-release.apk
+          path: android-app/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
