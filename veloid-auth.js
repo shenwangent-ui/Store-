@@ -1,7 +1,7 @@
 (function (global) {
     'use strict';
 
-    const DEFAULT_CLIENT_ID = 'vid_pulsepay_mobile';
+    const DEFAULT_CLIENT_ID = 'vid_54cfbf777092132a';
     const DEFAULT_ORIGIN = 'https://omniauth-connect.ai.studio';
     const DEFAULT_DISCOVERY_URL = `${DEFAULT_ORIGIN}/.well-known/openid-configuration`;
     const DEFAULT_SCOPE = 'openid profile email phone';

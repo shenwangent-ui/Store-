@@ -32,7 +32,7 @@ class StoreRepository(private val context: Context) {
         private const val KEY_NOTIFICATIONS = "notifications_enabled"
         private const val KEY_USER_SESSION = "user_session_json"
         private const val KEY_PKCE_TX = "veloid_pkce_tx"
-        private const val DEFAULT_VELOID_CLIENT_ID = "vid_pulsepay_mobile"
+        private const val DEFAULT_VELOID_CLIENT_ID = "vid_54cfbf777092132a"
         private const val DEFAULT_VELOID_ORIGIN = "https://omniauth-connect.ai.studio"
         const val NATIVE_REDIRECT_URI = "pulsepay://auth/callback"
     }

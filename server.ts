@@ -1962,7 +1962,7 @@ async function startServer() {
   const VELOID_CLIENT_ID =
     rawClientIdEnv && rawClientIdEnv !== 'vid_cde3d8011ceccd0f'
       ? rawClientIdEnv
-      : 'vid_pulsepay_mobile';
+      : 'vid_54cfbf777092132a';
   const rawSecretEnv = cleanEnvVal(process.env.VELOID_CLIENT_SECRET);
   const VELOID_CLIENT_SECRET =
     rawSecretEnv && rawSecretEnv !== 'vid_cde3d8011ceccd0f'
