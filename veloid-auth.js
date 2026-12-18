@@ -366,7 +366,7 @@
                     return;
                 }
                 const data = event.data;
-                if (!data || data.type !== 'VELOID_AUTH_CALLBACK') return;
+                if (!data || (data.type !== 'VELOID_AUTH_CALLBACK' && data.type !== 'veloid-oauth-callback')) return;
 
                 settled = true;
                 cleanup();

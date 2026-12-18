@@ -2138,9 +2138,9 @@ async function startServer() {
         const tokenFormParams = new URLSearchParams({
           grant_type: 'authorization_code',
           code: String(body.code),
-          redirect_uri: String(body.redirectUri),
+          redirect_uri: String(body.redirectUri || ''),
           client_id: VELOID_CLIENT_ID,
-          code_verifier: String(body.codeVerifier),
+          code_verifier: String(body.codeVerifier || ''),
         });
         if (VELOID_CLIENT_SECRET) {
           tokenFormParams.set('client_secret', VELOID_CLIENT_SECRET);
@@ -2148,7 +2148,10 @@ async function startServer() {
 
         const tokenRes = await fetch(tokenEndpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Accept': 'application/json',
+          },
           body: tokenFormParams.toString(),
         });
 
