@@ -40,9 +40,9 @@ android {
     signingConfigs {
         create("release") {
             storeFile = file("shenall-release.jks")
-            storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "shenall2026"
-            keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "shenall-key"
-            keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: "shenall2026"
+            storePassword = System.getenv("SIGNING_STORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "shenall2026"
+            keyAlias = System.getenv("SIGNING_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "shenall-key"
+            keyPassword = System.getenv("SIGNING_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "shenall2026"
         }
     }
 

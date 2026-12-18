@@ -59,9 +59,6 @@
             (global.ShenallNative && typeof global.ShenallNative.isAndroidApp === 'function' && global.ShenallNative.isAndroidApp()) ||
             /ShenallAndroidApp/i.test(navigator.userAgent || '')
         );
-        if (isNativeAndroid) {
-            return 'pulsepay://auth/callback';
-        }
         return `${window.location.origin}/simulator/callback`;
     }
 
