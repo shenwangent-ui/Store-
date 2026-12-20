@@ -94,7 +94,8 @@
                 const saved = (localStorage.getItem('shenall_api_base') || '').trim().replace(/\/+$/, '');
                 if (/^https?:\/\//i.test(saved)) customApiBase = saved;
             } catch {}
-            const isStaticHost = !customApiBase && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
+            const hasActiveBackend = Boolean(document.querySelector('meta[name="shenall-backend"][content="active"]'));
+            const isStaticHost = !hasActiveBackend && !customApiBase && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
 
             if (!isStaticHost) {
                 try {
@@ -282,7 +283,8 @@
             const saved = (localStorage.getItem('shenall_api_base') || '').trim().replace(/\/+$/, '');
             if (/^https?:\/\//i.test(saved)) customApiBase = saved;
         } catch {}
-        const isStaticHost = !customApiBase && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
+        const hasActiveBackend = Boolean(document.querySelector('meta[name="shenall-backend"][content="active"]'));
+        const isStaticHost = !hasActiveBackend && !customApiBase && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
 
         // 2. On static hosts (e.g. GitHub Pages), persist directly from verified VeloID claims (avoids HTTP 405)
         if (isStaticHost && claims) {

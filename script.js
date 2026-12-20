@@ -28,6 +28,7 @@ function getStoreApiBase() {
 }
 
 function isStaticStoreHost() {
+    if (document.querySelector('meta[name="shenall-backend"][content="active"]')) return false;
     if (window.__shenallStaticHost) return true;
     if (getStoreApiBase()) return false;
     const host = (window.location.hostname || '').toLowerCase();

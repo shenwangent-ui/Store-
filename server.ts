@@ -1424,7 +1424,7 @@ const reviewsStore: AppReviewItem[] = [];
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   const readRawBody = (req: Request, maxBytes = 60 * 1024 * 1024): Promise<Buffer> => {
     if (Buffer.isBuffer(req.body)) {
@@ -1933,15 +1933,32 @@ async function startServer() {
   });
 
   app.post('/api/developers/sync', async (req: Request, res: Response) => {
-    const profile = req.body as DeveloperProfile;
-    if (db && profile.email) {
+    const incoming = req.body as DeveloperProfile & { locked?: boolean; registeredAt?: string };
+    const email = String(incoming.email || '').trim().toLowerCase();
+    if (!email) {
+      res.status(400).json({ error: 'Email is required' });
+      return;
+    }
+    if (db) {
       try {
-        const { email, ...rest } = profile;
-        await db.collection('developers').doc(email).set(
-          { ...rest, email, lastUpdated: FieldValue.serverTimestamp() },
+        const docRef = db.collection('developers').doc(email);
+        const snap = await docRef.get();
+        const existing = snap.exists ? (snap.data() as Record<string, unknown>) : null;
+        const mergedProfile = {
+          email,
+          brandName: (existing && existing.brandName) || incoming.brandName,
+          accountType: (existing && existing.accountType) || incoming.accountType,
+          address: incoming.address ?? (existing && existing.address) ?? '',
+          website: incoming.website ?? (existing && existing.website) ?? '',
+          logoUrl: incoming.logoUrl ?? (existing && existing.logoUrl) ?? null,
+          locked: true,
+          registeredAt: (existing && existing.registeredAt) || incoming.registeredAt || new Date().toISOString(),
+        };
+        await docRef.set(
+          { ...mergedProfile, lastUpdated: FieldValue.serverTimestamp() },
           { merge: true }
         );
-        res.json({ success: true, profile });
+        res.json({ success: true, profile: mergedProfile });
         return;
       } catch (err) {
         console.error('Firestore POST /api/developers/sync error:', err);
@@ -1949,10 +1966,19 @@ async function startServer() {
         return;
       }
     }
-    if (profile.email) {
-      developersStore.set(profile.email, profile);
-    }
-    res.json({ success: true, profile });
+    const existing = developersStore.get(email) as (DeveloperProfile & { locked?: boolean; registeredAt?: string }) | undefined;
+    const mergedProfile: DeveloperProfile & { locked?: boolean; registeredAt?: string } = {
+      email,
+      brandName: (existing && existing.brandName) || incoming.brandName,
+      accountType: (existing && existing.accountType) || incoming.accountType,
+      address: incoming.address ?? (existing && existing.address) ?? '',
+      website: incoming.website ?? (existing && existing.website) ?? '',
+      logoUrl: incoming.logoUrl ?? (existing && existing.logoUrl) ?? null,
+      locked: true,
+      registeredAt: (existing && existing.registeredAt) || incoming.registeredAt || new Date().toISOString(),
+    };
+    developersStore.set(email, mergedProfile);
+    res.json({ success: true, profile: mergedProfile });
   });
 
   // --- VeloID OIDC Public PKCE (S256) & Legacy OAuth ---
@@ -2348,7 +2374,7 @@ async function startServer() {
         return;
       } catch (err) {
         console.error('R2 presigned URL error:', err);
-        res.status(500).json({ error: 'Failed to generate Presigned URL' });
+        res.status(500).json({ error: 'Failed to prepare secure upload channel' });
         return;
       }
     }
@@ -2512,16 +2538,16 @@ async function startServer() {
         const localFile = key ? path.join(LOCAL_UPLOAD_DIR, key) : '';
         if (localFile && fs.existsSync(localFile)) {
           tempFilePath = localFile;
-          logs.push('[Download] โหลดไฟล์จากแคชภายในเซิร์ฟเวอร์สำเร็จ');
+          logs.push('[Download] โหลดไฟล์จากระบบจัดเก็บที่ปลอดภัยสำเร็จ');
         } else if (key) {
           const restored = await loadFallbackAssetFromFirestore(key);
           if (restored) {
             tempFilePath = localFile;
-            logs.push('[Download] กู้คืนไฟล์จากฐานข้อมูลถาวรสำเร็จ');
+            logs.push('[Download] โหลดไฟล์จากระบบจัดเก็บที่ปลอดภัยสำเร็จ');
           }
         }
       } else if (apkUrl && /^https?:\/\//i.test(apkUrl)) {
-        logs.push('[Download] กำลังดึงไฟล์จาก R2 Cloud มาวิเคราะห์...');
+        logs.push('[Download] กำลังดึงไฟล์จากระบบจัดเก็บที่ปลอดภัยมาวิเคราะห์...');
         const fileRes = await fetch(apkUrl);
         if (fileRes.ok) {
           const arrBuf = await fileRes.arrayBuffer();
@@ -2532,7 +2558,7 @@ async function startServer() {
           shouldDeleteTemp = true;
           logs.push(`[Download] ดึงไฟล์สำเร็จ (${(buf.length / (1024 * 1024)).toFixed(2)} MB)`);
         } else {
-          logs.push(`[Warning] ไม่สามารถดึงไฟล์จาก R2 ได้ (${fileRes.status}) ใช้การตรวจจาก Metadata แทน`);
+          logs.push(`[Warning] ไม่สามารถดึงไฟล์ได้ (${fileRes.status}) ใช้การตรวจจาก Metadata แทน`);
         }
       }
 
@@ -3091,6 +3117,28 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
+    const sendHtmlWithBackendFlag = (filePath: string, res: Response) => {
+      try {
+        let html = fs.readFileSync(filePath, 'utf8');
+        if (!html.includes('name="shenall-backend"')) {
+          html = html.replace('</head>', '    <meta name="shenall-backend" content="active">\n</head>');
+        }
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(html);
+      } catch {
+        res.sendFile(filePath);
+      }
+    };
+    app.get(['/', '/index.html'], (_req: Request, res: Response) => {
+      const distIndex = path.join(distPath, 'index.html');
+      const rootIndex = path.join(__dirname, 'index.html');
+      sendHtmlWithBackendFlag(fs.existsSync(distIndex) ? distIndex : rootIndex, res);
+    });
+    app.get('/console.html', (_req: Request, res: Response) => {
+      const distConsole = path.join(distPath, 'console.html');
+      const rootConsole = path.join(__dirname, 'console.html');
+      sendHtmlWithBackendFlag(fs.existsSync(distConsole) ? distConsole : rootConsole, res);
+    });
     if (fs.existsSync(distPath)) {
       app.use(express.static(distPath));
     }

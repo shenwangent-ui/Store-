@@ -4,6 +4,7 @@ const API_BASE_URL = ""; // เชื่อมต่อกับเซิร์�
 const DEFAULT_ADMIN_EMAILS = ['zeegodstudio04@gmail.com'];
 
 function isStaticConsoleHost() {
+    if (document.querySelector('meta[name="shenall-backend"][content="active"]')) return false;
     const host = (window.location.hostname || '').toLowerCase();
     return !API_BASE_URL && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
 }
@@ -310,19 +311,33 @@ function setDevRegisterFormMode(isEdit) {
     const back1 = document.getElementById('console-register-1-back');
     const title2 = document.getElementById('console-register-2-title');
     const submitBtn = document.getElementById('dev-register-submit-btn');
+    const brandInput = document.getElementById('devBrandName');
+    const typeRadios = document.getElementsByName('devAccountType');
 
     if (isEdit) {
-        if (title1) title1.innerText = 'แก้ไขประเภทบัญชีนักพัฒนา';
-        if (sub1) sub1.innerText = 'ปรับปรุงประเภทบัญชีผู้พัฒนาที่ลงทะเบียนไว้';
+        if (title1) title1.innerText = 'ประเภทบัญชีนักพัฒนา (ผูกถาวร)';
+        if (sub1) sub1.innerText = 'ประเภทบัญชีนี้ถูกผูกไว้กับอีเมลของคุณแล้ว ไม่สามารถเปลี่ยนแปลงได้';
         if (back1) back1.classList.remove('hidden');
-        if (title2) title2.innerText = 'แก้ไขข้อมูลนักพัฒนา / แบรนด์';
+        if (title2) title2.innerText = 'แก้ไขข้อมูลติดต่อ / โลโก้ (ล็อกชื่อแบรนด์)';
         if (submitBtn) submitBtn.innerText = 'บันทึกการแก้ไขข้อมูล';
+        if (brandInput) {
+            brandInput.readOnly = true;
+            brandInput.classList.add('bg-gray-100', 'text-gray-500', 'cursor-not-allowed');
+            brandInput.title = 'ชื่อแบรนด์ถูกผูกถาวรกับบัญชีนี้แล้ว';
+        }
+        Array.from(typeRadios).forEach(r => { r.disabled = true; });
     } else {
         if (title1) title1.innerText = 'สมัครบัญชีนักพัฒนา';
-        if (sub1) sub1.innerText = 'เลือกประเภทบัญชีของคุณเพื่อเริ่มต้นนำแอปขึ้นสโตร์';
+        if (sub1) sub1.innerText = 'เลือกประเภทบัญชีของคุณเพื่อเริ่มต้นนำแอปขึ้นสโตร์ (ผูกถาวรหลังยืนยัน)';
         if (back1) back1.classList.add('hidden');
         if (title2) title2.innerText = 'ข้อมูลนักพัฒนา / แบรนด์';
         if (submitBtn) submitBtn.innerText = 'ยืนยันการสมัครบัญชี';
+        if (brandInput) {
+            brandInput.readOnly = false;
+            brandInput.classList.remove('bg-gray-100', 'text-gray-500', 'cursor-not-allowed');
+            brandInput.title = '';
+        }
+        Array.from(typeRadios).forEach(r => { r.disabled = false; });
     }
 }
 
@@ -460,7 +475,8 @@ window.openEditDevProfileForm = async function() {
 
         setDevRegisterFormMode(true);
         document.querySelectorAll('[id^="console-state-"]').forEach(el => el.classList.add('hidden'));
-        document.getElementById('console-state-register-1').classList.remove('hidden');
+        document.getElementById('console-state-register-2').classList.remove('hidden');
+        showToast('ประเภทบัญชีและชื่อแบรนด์ผูกถาวรแล้ว แก้ไขได้เฉพาะโลโก้ ที่อยู่ และเว็บไซต์');
         window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
         setDevRegisterFormMode(false);
@@ -570,20 +586,24 @@ async function completeDevRegistration() {
             logoUrl = uploadedLogo;
         }
 
+        const existingProfile = window.currentDevProfile && window.currentDevProfile.brandName ? window.currentDevProfile : null;
         let accountType = 'บุคคลทั่วไป';
         const typeRadios = document.getElementsByName('devAccountType');
         if (typeRadios[1] && typeRadios[1].checked) accountType = 'องค์กร';
         else if (typeRadios[2] && typeRadios[2].checked) accountType = 'บริษัท';
 
         const devProfile = {
-            brandName,
-            accountType,
+            email: user.email,
+            brandName: existingProfile ? existingProfile.brandName : brandName,
+            accountType: existingProfile ? (existingProfile.accountType || accountType) : accountType,
             address,
             website,
-            logoUrl
+            logoUrl,
+            locked: true,
+            registeredAt: (existingProfile && existingProfile.registeredAt) || new Date().toISOString()
         };
 
-        const wasEditingProfile = Boolean(window.isEditingDevProfile);
+        const wasEditingProfile = Boolean(window.isEditingDevProfile || existingProfile);
         localStorage.setItem('shenall_dev_profile_' + user.email, JSON.stringify(devProfile));
         window.currentDevProfile = devProfile;
         await syncDevProfileWithBackend(devProfile, user.email);
@@ -707,8 +727,7 @@ async function loadGuideRules() {
     const box = document.getElementById('console-rules-container');
     if (!box) return;
     try {
-        const host = (window.location.hostname || '').toLowerCase();
-        const isStatic = !API_BASE_URL && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
+        const isStatic = isStaticConsoleHost();
         let res = isStatic ? null : await fetch(`${API_BASE_URL}/api/rules`).catch(() => null);
         if (!res || !res.ok) {
             res = await fetch('./asset/data/rules_catalog.json');
@@ -878,7 +897,7 @@ async function uploadSingleFile(file, progressCallback, retries, logsBox) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ filename: file.name, contentType: file.type || 'application/octet-stream' })
         });
-        if (!res.ok) throw new Error("Failed to get Presigned URL");
+        if (!res.ok) throw new Error("ไม่สามารถเตรียมช่องทางอัปโหลดที่ปลอดภัยได้");
         const { signedUrl, publicUrl } = await res.json();
 
         try {
@@ -907,7 +926,7 @@ async function uploadSingleFile(file, progressCallback, retries, logsBox) {
                 xhr.onload = () => {
                     let el = document.getElementById(logId);
                     if (el && xhr.status >= 200 && xhr.status < 300) el.innerText = `[Status] อัปโหลดเสร็จสมบูรณ์ 100%`;
-                    if (xhr.status >= 200 && xhr.status < 300) resolve(publicUrl); else reject(new Error(`R2 Upload failed (${xhr.status})`));
+                    if (xhr.status >= 200 && xhr.status < 300) resolve(publicUrl); else reject(new Error(`Upload failed (${xhr.status})`));
                 };
                 xhr.onerror = () => reject(new Error("Network error"));
                 xhr.send(file);
@@ -1182,20 +1201,20 @@ async function startShenallAIScan() {
     window.currentUploadContext = 'new'; // 🌟 บันทึกบริบทว่าเป็นการสร้างแอปใหม่
 
     try {
-        statusText.innerText = 'กำลังเตรียมช่องทางอัปโหลดตรง (Direct Upload)...';
+        statusText.innerText = 'กำลังเตรียมช่องทางอัปโหลดที่ปลอดภัย...';
 
-        // 🌟 ขั้นตอนที่ 1: ขอสิทธิ์และอัปโหลดตรงไปที่ Cloudflare R2
+        // 🌟 ขั้นตอนที่ 1: ขอสิทธิ์และอัปโหลดขึ้นระบบจัดเก็บที่ปลอดภัย
         const apkUrl = await uploadToR2(file, (progress) => {
             let percent = Math.round(progress * 40); 
             progressBar.style.width = percent + '%';
             percentText.innerText = percent + '%';
-            statusText.innerText = `อัปโหลดไฟล์ไปที่ R2 Cloud: ${Math.round(progress * 100)}%`;
+            statusText.innerText = `กำลังอัปโหลดไฟล์อย่างปลอดภัย: ${Math.round(progress * 100)}%`;
         }, 3, logsBox);
 
         if (!apkUrl) throw new Error("อัปโหลดไฟล์ไม่สำเร็จ");
                 
         logsBox.insertAdjacentHTML('beforeend', `<div class="text-green-400">[Upload] อัปโหลดไฟล์เสร็จสมบูรณ์ 100%</div>`);
-        logsBox.insertAdjacentHTML('beforeend', `<div class="text-blue-300">[System] ฝากไฟล์ไว้บน R2 สำเร็จ! ส่งต่อให้ AI สแกน...</div>`);
+        logsBox.insertAdjacentHTML('beforeend', `<div class="text-blue-300">[System] อัปโหลดขึ้นระบบจัดเก็บปลอดภัยสำเร็จ! ส่งต่อให้ AI สแกน...</div>`);
         logsBox.scrollTop = logsBox.scrollHeight;
                 statusText.innerText = 'AI กำลังวิเคราะห์ซอร์สโค้ดและมัลแวร์ (ขั้นที่ 2/2)...';
                 progressBar.style.width = '45%';
@@ -1556,8 +1575,7 @@ async function loadDeveloperApps(email) {
     container.innerHTML = '<div class="text-center py-8 text-sm text-gray-500">กำลังโหลดข้อมูล...</div>';
 
     try {
-        const host = (window.location.hostname || '').toLowerCase();
-        const isStatic = !API_BASE_URL && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
+        const isStatic = isStaticConsoleHost();
         const [appsRes, aiStatusRes, aiOverviewRes] = isStatic
             ? [await fetch('./asset/data/store_catalog.json'), null, null]
             : await Promise.all([
@@ -1911,12 +1929,12 @@ async function startUpdateScan(file, appName) {
     window.currentUploadContext = `update|${updatingAppId}|${appName}`; // 🌟 บันทึกบริบทว่าเป็นการอัปเดต
 
     try {
-        // 🌟 ขั้นตอนที่ 1: อัปโหลดตรงไปที่ R2
+        // 🌟 ขั้นตอนที่ 1: อัปโหลดขึ้นระบบจัดเก็บที่ปลอดภัย
         const apkUrl = await uploadToR2(file, (progress) => {
             let percent = Math.round(progress * 40); 
             progressBar.style.width = percent + '%';
             percentText.innerText = percent + '%';
-            statusText.innerText = `กำลังอัปโหลดเข้า R2: ${Math.round(progress * 100)}%`;
+            statusText.innerText = `กำลังอัปโหลดไฟล์อัปเดตอย่างปลอดภัย: ${Math.round(progress * 100)}%`;
         }, 3, logsBox);
         
         if (!apkUrl) throw new Error("อัปโหลดไฟล์อัปเดตไม่สำเร็จ");
@@ -2251,7 +2269,8 @@ function renderAIManagerPanel(aiStatus) {
     const panel = document.getElementById('admin-ai-manager-panel');
     if (!panel) return;
 
-    const configured = Boolean(aiStatus && aiStatus.configured);
+    const isStatic = isStaticConsoleHost();
+    const configured = !isStatic && Boolean(aiStatus && aiStatus.configured);
     const autoOn = Boolean(aiStatus && aiStatus.autoApproveEnabled);
     const pendingCount = aiStatus ? aiStatus.pendingCount : 0;
     const recentLogs = (aiStatus && Array.isArray(aiStatus.recentLogs)) ? aiStatus.recentLogs : [];
@@ -2272,32 +2291,56 @@ function renderAIManagerPanel(aiStatus) {
         </div>`
         : '';
 
+    const badgeClass = configured
+        ? 'bg-green-100 text-green-700'
+        : isStatic
+            ? 'bg-slate-200 text-slate-700'
+            : 'bg-amber-100 text-amber-800';
+    const badgeText = configured
+        ? 'ออนไลน์ • พร้อมตรวจสอบ'
+        : isStatic
+            ? '🔒 ซ่อนคีย์อย่างปลอดภัย (โหมดเว็บนิ่ง)'
+            : 'รอ GEMINI_API_KEY ใน .env / Secrets';
+    const descText = configured
+        ? 'ตรวจสอบความปลอดภัย นโยบาย และอนุมัติแอปที่ส่งเข้ามาโดยอัตโนมัติแทนผู้ดูแลระบบ'
+        : isStatic
+            ? 'API Key จะไม่ถูกอัปโหลดขึ้น GitHub เพื่อความปลอดภัย — เมื่อเชื่อมต่อเซิร์ฟเวอร์ Backend ที่มีไฟล์ .env หรือ Secrets แล้ว AI Manager จะเปิดใช้งานอัตโนมัติ'
+            : 'กรุณาตั้งค่า GEMINI_API_KEY ในไฟล์ .env บนเซิร์ฟเวอร์ หรือใน Settings > Secrets เพื่อให้ AI Manager ทำงานได้';
+    const cardClass = configured
+        ? 'bg-indigo-50/70 border-indigo-200'
+        : isStatic
+            ? 'bg-slate-50 border-slate-200'
+            : 'bg-amber-50 border-amber-200';
+    const iconClass = configured
+        ? 'bg-indigo-600 text-white'
+        : isStatic
+            ? 'bg-slate-600 text-white'
+            : 'bg-amber-500 text-white';
+
     panel.innerHTML = `
-        <div class="rounded-2xl border ${configured ? 'bg-indigo-50/70 border-indigo-200' : 'bg-amber-50 border-amber-200'} p-5 shadow-sm">
+        <div class="rounded-2xl border ${cardClass} p-5 shadow-sm">
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div class="flex items-start gap-3">
-                    <div class="w-12 h-12 rounded-2xl ${configured ? 'bg-indigo-600 text-white' : 'bg-amber-500 text-white'} flex items-center justify-center text-2xl shrink-0">🤖</div>
+                    <div class="w-12 h-12 rounded-2xl ${iconClass} flex items-center justify-center text-2xl shrink-0">🤖</div>
                     <div>
                         <h3 class="text-base font-bold text-gray-900 flex flex-wrap items-center gap-2">
                             <span>ผู้จัดการระบบ AI (Shenall AI Manager)</span>
-                            <span class="text-[10px] px-2.5 py-0.5 rounded-full font-bold ${configured ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800'}">
-                                ${configured ? 'ออนไลน์ • gemini-4-hydrogen' : 'รอ GEMINI_API_KEY ใน Secrets'}
+                            <span class="text-[10px] px-2.5 py-0.5 rounded-full font-bold ${badgeClass}">
+                                ${badgeText}
                             </span>
                         </h3>
                         <p class="text-xs text-gray-600 mt-1">
-                            ${configured
-                                ? 'ตรวจสอบความปลอดภัย นโยบาย และอนุมัติแอปที่ส่งเข้ามาโดยอัตโนมัติแทนผู้ดูแลระบบ'
-                                : 'กรุณาเลือกหรือเพิ่ม GEMINI_API_KEY ใน Settings > Secrets เพื่อให้ AI Manager ทำงานได้'}
+                            ${descText}
                         </p>
                     </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-3 shrink-0">
-                    <label class="flex items-center space-x-2 bg-white px-3.5 py-2 rounded-xl border border-gray-200 cursor-pointer text-xs font-bold text-gray-700">
-                        <input type="checkbox" ${autoOn ? 'checked' : ''} onchange="toggleAIManagerAutoApprove(this.checked)" class="w-4 h-4 text-indigo-600 rounded">
+                    <label class="flex items-center space-x-2 bg-white px-3.5 py-2 rounded-xl border border-gray-200 ${isStatic ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} text-xs font-bold text-gray-700">
+                        <input type="checkbox" ${autoOn ? 'checked' : ''} ${isStatic ? 'disabled' : ''} onchange="toggleAIManagerAutoApprove(this.checked)" class="w-4 h-4 text-indigo-600 rounded">
                         <span>อนุมัติอัตโนมัติ</span>
                     </label>
-                    <button id="btnRunAIBatch" onclick="runAIManagerBatch('admin')" class="px-4 py-2.5 bg-indigo-600 text-white font-bold text-xs rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">
-                        🤖 ให้ AI ตรวจทั้งหมดที่รออนุมัติ (${pendingCount})
+                    <button id="btnRunAIBatch" onclick="runAIManagerBatch('admin')" ${isStatic ? 'disabled' : ''} class="px-4 py-2.5 ${isStatic ? 'bg-slate-400 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700'} text-white font-bold text-xs rounded-xl transition-colors shadow-sm">
+                        ${isStatic ? '🔒 ต้องเชื่อมต่อเซิร์ฟเวอร์ AI' : `🤖 ให้ AI ตรวจทั้งหมดที่รออนุมัติ (${pendingCount})`}
                     </button>
                 </div>
             </div>
@@ -2307,6 +2350,10 @@ function renderAIManagerPanel(aiStatus) {
 }
 
 window.toggleAIManagerAutoApprove = async function(enabled) {
+    if (isStaticConsoleHost()) {
+        showToast('🔒 ฟีเจอร์ AI ต้องเชื่อมต่อเซิร์ฟเวอร์ Backend ที่มีไฟล์ .env / Secrets ก่อนครับ');
+        return;
+    }
     try {
         const res = await fetch(`${API_BASE_URL}/api/ai-manager/config`, {
             method: 'POST',
@@ -2350,6 +2397,10 @@ function buildCleanAIError(res, data, fallbackMsg) {
 }
 
 window.runAIManagerBatch = async function(source = 'admin') {
+    if (isStaticConsoleHost()) {
+        showToast('🔒 ไม่เก็บ API Key บน GitHub Pages เพื่อความปลอดภัย กรุณาใช้งาน AI ผ่านเซิร์ฟเวอร์ Backend (.env / Secrets)');
+        return;
+    }
     showToast('🤖 AI Manager กำลังตรวจสอบแอปที่รออนุมัติ...');
     try {
         const res = await fetch(`${API_BASE_URL}/api/ai-manager/review-pending`, {
@@ -2384,6 +2435,10 @@ window.runAIManagerBatch = async function(source = 'admin') {
 };
 
 window.reviewAppWithAIManagerUI = async function(appId, source = 'admin') {
+    if (isStaticConsoleHost()) {
+        showToast('🔒 ไม่เก็บ API Key บน GitHub Pages เพื่อความปลอดภัย กรุณาใช้งาน AI ผ่านเซิร์ฟเวอร์ Backend (.env / Secrets)');
+        return;
+    }
     showToast('🤖 กำลังส่งให้ AI Manager พิจารณา...');
     try {
         const res = await fetch(`${API_BASE_URL}/api/ai-manager/review/${encodeURIComponent(appId)}`, {
@@ -2765,10 +2820,10 @@ function renderThreeAIAgentsPanel(overview, reportsList) {
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-gray-100 mb-4">
                 <div>
                     <h3 class="text-base font-black text-gray-900">🧠 ศูนย์บัญชาการ AI ตรวจสอบ 3 ตัวใหญ่</h3>
-                    <p class="text-xs text-gray-500 mt-0.5">${configured ? 'พร้อมสั่งการ AI ทั้ง 3 สายงานพร้อม Sub-AI ประจำสาย' : 'กรุณาตั้งค่า GEMINI_API_KEY ใน Settings > Secrets ก่อนสั่งรัน AI'}</p>
+                    <p class="text-xs text-gray-500 mt-0.5">${configured ? 'พร้อมสั่งการ AI ทั้ง 3 สายงานพร้อม Sub-AI ประจำสาย' : isStaticConsoleHost() ? 'API Key ถูกซ่อนไม่ให้อัปโหลดขึ้น GitHub เพื่อความปลอดภัย — เชื่อมต่อเซิร์ฟเวอร์ที่มี .env เพื่อสั่งรัน AI' : 'กรุณาตั้งค่า GEMINI_API_KEY ใน .env บนเซิร์ฟเวอร์ หรือ Settings > Secrets ก่อนสั่งรัน AI'}</p>
                 </div>
-                <button onclick="runAIAgentChief('run-all')" class="px-4 py-2.5 bg-gray-900 text-white text-xs font-bold rounded-xl hover:bg-gray-800 transition-colors shadow-sm shrink-0">
-                    ⚡ รันทั้ง 3 AI พร้อมกัน
+                <button onclick="runAIAgentChief('run-all')" ${isStaticConsoleHost() ? 'disabled' : ''} class="px-4 py-2.5 ${isStaticConsoleHost() ? 'bg-slate-400 cursor-not-allowed' : 'bg-gray-900 hover:bg-gray-800'} text-white text-xs font-bold rounded-xl transition-colors shadow-sm shrink-0">
+                    ${isStaticConsoleHost() ? '🔒 ต้องเชื่อมต่อเซิร์ฟเวอร์ AI' : '⚡ รันทั้ง 3 AI พร้อมกัน'}
                 </button>
             </div>
             ${noticeHtml}
@@ -2789,6 +2844,10 @@ function renderThreeAIAgentsPanel(overview, reportsList) {
 }
 
 window.runAIAgentChief = async function(target) {
+    if (isStaticConsoleHost()) {
+        showToast('🔒 ไม่เก็บ API Key บน GitHub Pages เพื่อความปลอดภัย กรุณาใช้งาน AI ผ่านเซิร์ฟเวอร์ Backend (.env / Secrets)');
+        return;
+    }
     if (window.__aiSuiteRunning) {
         showToast('⏳ กำลังประมวลผล AI อยู่ กรุณารอสักครู่...');
         return;
