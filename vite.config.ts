@@ -28,15 +28,17 @@ export default defineConfig(() => {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
           if (fs.existsSync(distDir)) {
-            for (const file of ['script.js', 'console.html', 'console.js', 'veloid-auth.js', 'sw-download.js']) {
+            for (const file of ['script.js', 'console.html', 'console.js', 'veloid-auth.js', 'sw-download.js', '404.html']) {
               const srcFile = path.resolve(rootDir, file);
               if (fs.existsSync(srcFile)) {
                 fs.cpSync(srcFile, path.resolve(distDir, file), {force: true});
               }
             }
-            const assetDir = path.resolve(rootDir, 'asset');
-            if (fs.existsSync(assetDir)) {
-              fs.cpSync(assetDir, path.resolve(distDir, 'asset'), {recursive: true, force: true});
+            for (const dir of ['asset', 'simulator', 'auth']) {
+              const srcDir = path.resolve(rootDir, dir);
+              if (fs.existsSync(srcDir)) {
+                fs.cpSync(srcDir, path.resolve(distDir, dir), {recursive: true, force: true});
+              }
             }
             const outputCss = path.resolve(rootDir, 'src/output.css');
             if (fs.existsSync(outputCss)) {

@@ -66,6 +66,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -115,11 +116,13 @@ fun ShenallStoreRoot(
     userSession: UserSession?,
     developerProfile: DeveloperProfile?,
     darkMode: Boolean,
+    language: String,
     downloadTasks: List<BackgroundDownloadTask>,
     focusedDownloadTaskId: String?,
     selectedApp: StoreApp?,
     onSelectApp: (StoreApp?) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
+    onChangeLanguage: (String) -> Unit,
     onStartInstall: (StoreApp, String) -> Unit,
     onFocusDownloadTask: (String?) -> Unit,
     onCancelDownloadTask: (String) -> Unit,
@@ -141,6 +144,8 @@ fun ShenallStoreRoot(
         }
     }
 
+    val uiStrings = remember(language) { stringsForLanguage(language) }
+    CompositionLocalProvider(LocalUiStrings provides uiStrings) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -247,7 +252,9 @@ fun ShenallStoreRoot(
                         installedCount = apps.count { installedPackages.containsKey(it.packageName) },
                         updatesCount = updatesCount,
                         darkMode = darkMode,
+                        language = language,
                         onToggleDarkMode = onToggleDarkMode,
+                        onChangeLanguage = onChangeLanguage,
                         onNavigateToUpdates = { currentTab = MainTab.UPDATES },
                         onStartVeloIdLogin = onStartVeloIdLogin,
                         onGuestLogin = onGuestLogin,
@@ -269,6 +276,7 @@ fun ShenallStoreRoot(
             onRetry = { onStartInstall(focusedTask.app, focusedTask.arch) }
         )
     }
+    }
 }
 
 @Composable
@@ -278,6 +286,7 @@ private fun ShenallTopBar(
     onSearchClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
+    val s = LocalUiStrings.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 0.dp,
@@ -343,13 +352,13 @@ private fun ShenallTopBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
-                                contentDescription = "ค้นหา",
+                                contentDescription = s.dockSearch,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "ค้นหาแอป...",
+                                text = s.searchPlaceholderShort,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -375,7 +384,7 @@ private fun ShenallTopBar(
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.Person,
-                                contentDescription = "บัญชี",
+                                contentDescription = s.dockAccount,
                                 tint = MaterialTheme.colorScheme.background,
                                 modifier = Modifier.size(17.dp)
                             )
@@ -394,6 +403,7 @@ private fun ShenallBottomDock(
     updatesCount: Int,
     onSelectTab: (MainTab) -> Unit
 ) {
+    val s = LocalUiStrings.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 0.dp,
@@ -411,28 +421,28 @@ private fun ShenallBottomDock(
             ) {
                 DockTabItem(
                     icon = Icons.Rounded.Home,
-                    label = "หน้าแรก",
+                    label = s.dockHome,
                     selected = currentTab == MainTab.DISCOVER,
                     showBadge = false,
                     onClick = { onSelectTab(MainTab.DISCOVER) }
                 )
                 DockTabItem(
                     icon = Icons.Rounded.Search,
-                    label = "ค้นหา",
+                    label = s.dockSearch,
                     selected = currentTab == MainTab.SEARCH,
                     showBadge = false,
                     onClick = { onSelectTab(MainTab.SEARCH) }
                 )
                 DockTabItem(
                     icon = Icons.Rounded.Download,
-                    label = "อัปเดต",
+                    label = s.dockUpdates,
                     selected = currentTab == MainTab.UPDATES,
                     showBadge = updatesCount > 0,
                     onClick = { onSelectTab(MainTab.UPDATES) }
                 )
                 DockTabItem(
                     icon = Icons.Rounded.Person,
-                    label = "บัญชี",
+                    label = s.dockAccount,
                     selected = currentTab == MainTab.PROFILE,
                     showBadge = false,
                     onClick = { onSelectTab(MainTab.PROFILE) }
@@ -495,6 +505,7 @@ private fun DiscoverScreen(
     onOpenApp: (StoreApp) -> Unit,
     onActionClick: (StoreApp) -> Unit
 ) {
+    val s = LocalUiStrings.current
     val listState = rememberLazyListState()
 
     val featuredApp = remember(apps) {
@@ -560,14 +571,14 @@ private fun DiscoverScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "แนะนำประจำวัน · SHENALL CURATED",
+                                text = s.heroKicker,
                                 color = Color(0xFF6EE7B7),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.8.sp
                             )
                             Text(
-                                text = "ตรวจสอบโดย AI",
+                                text = s.heroAiVerified,
                                 color = Color.White.copy(alpha = 0.78f),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium
@@ -576,7 +587,7 @@ private fun DiscoverScreen(
 
                         Column {
                             Text(
-                                text = featuredApp?.name ?: "คัดสรรแอปคุณภาพ ติดตั้งได้ทันที",
+                                text = featuredApp?.name ?: s.heroFallbackTitle,
                                 color = Color.White,
                                 fontSize = 23.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -585,8 +596,7 @@ private fun DiscoverScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = featuredApp?.shortSummary
-                                    ?: "รวมแอปพลิเคชัน เกม และเครื่องมือสำหรับ Android ใช้งานง่าย ไม่ซับซ้อน",
+                                text = featuredApp?.shortSummary ?: s.heroFallbackDesc,
                                 color = Color(0xFFD4D4D8),
                                 fontSize = 12.sp,
                                 maxLines = 2,
@@ -601,7 +611,7 @@ private fun DiscoverScreen(
                                     colors = ButtonDefaults.buttonColors(containerColor = ShenallColors.EmeraldPrimary),
                                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp)
                                 ) {
-                                    Text("สำรวจแอปเด่น", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(s.heroExplore, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                                 if (featuredApp != null) {
                                     OutlinedButton(
@@ -612,7 +622,7 @@ private fun DiscoverScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
                                     ) {
                                         Text(
-                                            text = if (installedPackages.containsKey(featuredApp.packageName)) "เปิดแอป" else "รับเลย",
+                                            text = if (installedPackages.containsKey(featuredApp.packageName)) s.heroOpen else s.heroGetNow,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -628,10 +638,10 @@ private fun DiscoverScreen(
         // Floating iOS Segmented Category Bar
         item {
             val categories = listOf(
-                "all" to "ทั้งหมด",
-                "apps" to "แอปพลิเคชัน",
-                "games" to "เกม",
-                "tools" to "เครื่องมือ"
+                "all" to s.catAll,
+                "apps" to s.catApps,
+                "games" to s.catGames,
+                "tools" to s.catTools
             )
             Row(
                 modifier = Modifier
@@ -668,7 +678,7 @@ private fun DiscoverScreen(
             item {
                 Column {
                     Text(
-                        text = "ยอดฮิตประจำสโตร์",
+                        text = s.secTrending,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -692,7 +702,7 @@ private fun DiscoverScreen(
             item {
                 Column {
                     Text(
-                        text = "ของใหม่ล่าสุด",
+                        text = s.secNew,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -715,7 +725,7 @@ private fun DiscoverScreen(
             // Top Charts Section
             item {
                 Text(
-                    text = "ชาร์ตยอดนิยม",
+                    text = s.secTopCharts,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onBackground
@@ -752,9 +762,9 @@ private fun DiscoverScreen(
         } else {
             item {
                 val catTitle = when (selectedCategory) {
-                    "apps" -> "แอปพลิเคชันทั้งหมด"
-                    "games" -> "เกมทั้งหมด"
-                    else -> "เครื่องมือทั้งหมด"
+                    "apps" -> s.allAppsTitle
+                    "games" -> s.allGamesTitle
+                    else -> s.allToolsTitle
                 }
                 Text(
                     text = "$catTitle (${filteredApps.size})",
@@ -773,7 +783,7 @@ private fun DiscoverScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "ยังไม่มีรายการในหมวดนี้",
+                            text = s.emptyCategory,
                             modifier = Modifier.padding(24.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 14.sp
@@ -967,13 +977,14 @@ private fun ActionCompactButton(
     installedVersion: String?,
     onClick: () -> Unit
 ) {
+    val s = LocalUiStrings.current
     val needsUpdate = installedVersion != null && compareVersions(app.version, installedVersion) > 0
     val isInstalled = installedVersion != null
 
     val label = when {
-        needsUpdate -> "อัปเดต"
-        isInstalled -> "เปิด"
-        else -> "รับ"
+        needsUpdate -> s.ctaUpdate
+        isInstalled -> s.ctaOpen
+        else -> s.ctaGet
     }
     val bgColor = when {
         needsUpdate -> ShenallColors.AmberStar.copy(alpha = 0.16f)
@@ -1009,6 +1020,7 @@ private fun SearchScreen(
     onOpenApp: (StoreApp) -> Unit,
     onActionClick: (StoreApp) -> Unit
 ) {
+    val s = LocalUiStrings.current
     var query by remember { mutableStateOf("") }
     val results = remember(apps, query) {
         val q = query.trim().lowercase()
@@ -1030,12 +1042,12 @@ private fun SearchScreen(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("ค้นหาแอป, เกม, ค่ายผู้พัฒนา...", fontSize = 14.sp) },
+            placeholder = { Text(s.searchPlaceholderFull, fontSize = 14.sp) },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "ล้าง")
+                        Icon(Icons.Rounded.Close, contentDescription = s.searchClear)
                     }
                 }
             },
@@ -1046,7 +1058,7 @@ private fun SearchScreen(
 
         Spacer(Modifier.height(14.dp))
         Text(
-            text = if (query.isBlank()) "แอปทั้งหมด (${results.size})" else "ผลลัพธ์ (${results.size})",
+            text = if (query.isBlank()) s.allAppsCount(results.size) else s.resultsCount(results.size),
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1083,6 +1095,7 @@ private fun ManageAppsScreen(
     onUpdateClick: (StoreApp) -> Unit,
     onLaunchClick: (String) -> Unit
 ) {
+    val s = LocalUiStrings.current
     var tab by remember { mutableStateOf("installed") }
     val installedStoreApps = remember(apps, installedPackages) {
         apps.filter { installedPackages.containsKey(it.packageName) }
@@ -1100,7 +1113,7 @@ private fun ManageAppsScreen(
             .padding(horizontal = 16.dp, vertical = 16.dp)
     ) {
         Text(
-            text = "จัดการแอปและอัปเดต",
+            text = s.manageTitle,
             fontSize = 21.sp,
             fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onBackground
@@ -1114,7 +1127,7 @@ private fun ManageAppsScreen(
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
                 .padding(4.dp)
         ) {
-            val tabs = listOf("installed" to "ติดตั้งแล้ว (${installedStoreApps.size})", "updates" to "อัปเดต (${updateApps.size})")
+            val tabs = listOf("installed" to s.manageInstalledTab(installedStoreApps.size), "updates" to s.manageUpdatesTab(updateApps.size))
             tabs.forEach { (key, title) ->
                 val active = tab == key
                 Surface(
@@ -1158,7 +1171,7 @@ private fun ManageAppsScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = if (tab == "updates") "แอปของคุณเป็นเวอร์ชันล่าสุดทั้งหมดแล้ว" else "ยังไม่มีแอปจากสโตร์ติดตั้งบนเครื่องนี้",
+                        text = if (tab == "updates") s.manageAllUpToDate else s.manageNoneInstalled,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onBackground
@@ -1197,7 +1210,7 @@ private fun ManageAppsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(app.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.onBackground)
                                 Text(
-                                    text = if (hasUpdate) "ติดตั้งอยู่ v$instVer · ใหม่ v${app.version}" else "เวอร์ชัน v$instVer",
+                                    text = if (hasUpdate) s.manageInstalledVerUpdate(instVer, app.version) else s.manageVersion(instVer),
                                     fontSize = 12.sp,
                                     color = if (hasUpdate) ShenallColors.AmberStar else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1210,7 +1223,7 @@ private fun ManageAppsScreen(
                                 ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
                             ) {
-                                Text(if (hasUpdate) "อัปเดต" else "เปิดแอป", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(if (hasUpdate) s.ctaUpdate else s.manageOpenApp, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1228,13 +1241,17 @@ private fun ProfileScreen(
     installedCount: Int,
     updatesCount: Int,
     darkMode: Boolean,
+    language: String,
     onToggleDarkMode: (Boolean) -> Unit,
+    onChangeLanguage: (String) -> Unit,
     onNavigateToUpdates: () -> Unit,
     onStartVeloIdLogin: () -> Unit,
     onGuestLogin: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val s = LocalUiStrings.current
     var notifications by remember { mutableStateOf(repository.isNotificationsEnabled()) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -1244,7 +1261,7 @@ private fun ProfileScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "บัญชีและการตั้งค่า",
+            text = s.profileTitle,
             fontSize = 21.sp,
             fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onBackground
@@ -1279,14 +1296,14 @@ private fun ProfileScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "เข้าสู่ระบบ Shenall",
+                        text = s.loginTitle,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "ซิงก์แอปที่ติดตั้ง รีวิว และจัดการบัญชีผู้พัฒนาของคุณด้วย VeloID",
+                        text = s.loginDesc,
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1297,7 +1314,7 @@ private fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth().height(46.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                     ) {
-                        Text("เข้าสู่ระบบด้วย VeloID", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(s.loginVeloId, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
@@ -1305,7 +1322,7 @@ private fun ProfileScreen(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(44.dp)
                     ) {
-                        Text("เข้าชมในฐานะผู้เยี่ยมชม", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(s.loginGuest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     }
                 } else {
                     Box(
@@ -1348,7 +1365,7 @@ private fun ProfileScreen(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (userSession.provider == "guest") "ผู้เยี่ยมชม" else "ยืนยันบัญชี VeloID แล้ว",
+                            text = if (userSession.provider == "guest") s.guestLabel else s.veloidVerified,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
@@ -1362,7 +1379,7 @@ private fun ProfileScreen(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = ShenallColors.RoseAlert),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("ออกจากระบบ", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(s.logout, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
@@ -1396,7 +1413,7 @@ private fun ProfileScreen(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("โปรไฟล์ผู้พัฒนา", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        Text(s.developerProfile, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         Text(developerProfile.brandName, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
                         Text(
                             text = "${developerProfile.accountType}${if (developerProfile.website.isNotBlank()) " · ${developerProfile.website}" else ""}",
@@ -1411,7 +1428,7 @@ private fun ProfileScreen(
         }
 
         // Activity Section
-        Text("กิจกรรมของฉัน", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(s.sectionActivity, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1426,9 +1443,9 @@ private fun ProfileScreen(
             ) {
                 Icon(Icons.Rounded.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(12.dp))
-                Text("แอปและเกมที่ติดตั้งไว้", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(s.menuInstalledApps, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Text(
-                    text = if (updatesCount > 0) "$installedCount แอป · $updatesCount อัปเดต" else "$installedCount แอป",
+                    text = if (updatesCount > 0) s.installedSummaryWithUpdates(installedCount, updatesCount) else s.installedSummary(installedCount),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1437,7 +1454,7 @@ private fun ProfileScreen(
         }
 
         // System Settings Section
-        Text("การตั้งค่าระบบ", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(s.sectionSettings, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1452,7 +1469,7 @@ private fun ProfileScreen(
                 ) {
                     Icon(Icons.Rounded.DarkMode, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(12.dp))
-                    Text("โหมดกลางคืน (Dark Mode)", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(s.settingDarkMode, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Switch(
                         checked = darkMode,
                         onCheckedChange = onToggleDarkMode,
@@ -1468,7 +1485,7 @@ private fun ProfileScreen(
                 ) {
                     Icon(Icons.Rounded.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(12.dp))
-                    Text("การแจ้งเตือนสโตร์", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(s.settingNotifications, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Switch(
                         checked = notifications,
                         onCheckedChange = {
@@ -1482,24 +1499,86 @@ private fun ProfileScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable { showLanguageDialog = true }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Rounded.Language, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(12.dp))
-                    Text("ภาษา (Language)", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text("ไทย", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(s.settingLanguage, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(s.displayName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
             }
         }
 
         Text(
-            text = "Shenall Store · เวอร์ชัน ${BuildConfig.VERSION_NAME}",
+            text = s.versionFooter(BuildConfig.VERSION_NAME),
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .padding(top = 4.dp, bottom = 12.dp)
+        )
+    }
+
+    if (showLanguageDialog) {
+        val options = listOf(
+            "th" to "ภาษาไทย (Thai)",
+            "en" to "English (US)",
+            "zh" to "中文 (Chinese)"
+        )
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            title = { Text(s.langPickerTitle, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    options.forEach { (code, label) ->
+                        val active = language == code
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.background,
+                            border = BorderStroke(
+                                width = if (active) 1.5.dp else 1.dp,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onChangeLanguage(code)
+                                    showLanguageDialog = false
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+                                )
+                                if (active) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguageDialog = false }) {
+                    Text(s.close)
+                }
+            }
         )
     }
 }
@@ -1515,6 +1594,7 @@ private fun AppDetailScreen(
     onInstallClick: (StoreApp, String) -> Unit,
     onLaunchClick: (String) -> Unit
 ) {
+    val s = LocalUiStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -1557,16 +1637,16 @@ private fun AppDetailScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "กลับ", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = s.back, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("กลับหน้าสโตร์", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(s.backToStore, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
             TextButton(onClick = { showReportDialog = true }) {
                 Icon(Icons.Rounded.Flag, contentDescription = null, tint = ShenallColors.RoseAlert, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("แจ้งละเมิดกฎ", color = ShenallColors.RoseAlert, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(s.reportViolation, color = ShenallColors.RoseAlert, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -1620,15 +1700,15 @@ private fun AppDetailScreen(
                         .padding(vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    MetricItem(value = "$liveRating ★", label = "คะแนน")
-                    MetricItem(value = app.primaryDownloadSize(selectedArch), label = "ขนาดไฟล์")
-                    MetricItem(value = formatCompactCount(app.downloadCount), label = "ดาวน์โหลด")
+                    MetricItem(value = "$liveRating ★", label = s.metricRating)
+                    MetricItem(value = app.primaryDownloadSize(selectedArch), label = s.metricSize)
+                    MetricItem(value = formatCompactCount(app.downloadCount), label = s.metricDownloads)
                 }
                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
 
                 if (app.archVariants.isNotEmpty()) {
                     Spacer(Modifier.height(14.dp))
-                    Text("สถาปัตยกรรมไฟล์", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(s.archLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         app.archVariants.forEach { arch ->
@@ -1674,9 +1754,9 @@ private fun AppDetailScreen(
                 ) {
                     Text(
                         text = when {
-                            hasUpdate -> "อัปเดตเป็น v${app.version} (${app.primaryDownloadSize(selectedArch)})"
-                            isInstalled -> "เปิดแอปพลิเคชัน (v$installedVersion)"
-                            else -> "ติดตั้งแอปพลิเคชัน (${app.primaryDownloadSize(selectedArch)})"
+                            hasUpdate -> s.detailUpdateBtn(app.version, app.primaryDownloadSize(selectedArch))
+                            isInstalled -> s.detailOpenBtn(installedVersion ?: "")
+                            else -> s.detailInstallBtn(app.primaryDownloadSize(selectedArch))
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
@@ -1691,7 +1771,7 @@ private fun AppDetailScreen(
                 ) {
                     Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("ตรวจสอบความปลอดภัยด้วย Shenall AI", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                    Text(s.detailAiVerified, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -1703,7 +1783,7 @@ private fun AppDetailScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
-                    Text("ตัวอย่างหน้าจอ", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
+                    Text(s.detailScreenshots, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
                     Spacer(Modifier.height(12.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(app.screenshotUrls) { rawUrl ->
@@ -1736,7 +1816,7 @@ private fun AppDetailScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
-                Text("เกี่ยวกับแอปนี้", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
+                Text(s.detailAbout, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = app.displayDescription,
@@ -1753,13 +1833,13 @@ private fun AppDetailScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
-                Text("ข้อมูลทางเทคนิค", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
+                Text(s.detailTech, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(10.dp))
-                TechSpecRow("เวอร์ชันล่าสุด", app.version)
+                TechSpecRow(s.specLatestVersion, app.version)
                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
-                TechSpecRow("รองรับ Android", app.androidVersion)
+                TechSpecRow(s.specAndroid, app.androidVersion)
                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
-                TechSpecRow("แพ็กเกจ", app.packageName, mono = true)
+                TechSpecRow(s.specPackage, app.packageName, mono = true)
             }
         }
 
@@ -1774,14 +1854,14 @@ private fun AppDetailScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("คะแนนและรีวิว", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
+                    Text(s.detailReviews, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
                     Button(
                         onClick = { showReviewDialog = true },
                         shape = RoundedCornerShape(99.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), contentColor = MaterialTheme.colorScheme.primary)
                     ) {
-                        Text("เขียนรีวิว", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(s.writeReview, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -1791,7 +1871,7 @@ private fun AppDetailScreen(
                     Column {
                         Text("★★★★★", color = ShenallColors.AmberStar, fontSize = 14.sp)
                         Text(
-                            text = if (liveReviewCount > 0) "$liveReviewCount รีวิวจากผู้ใช้งาน" else "ยังไม่มีรีวิว",
+                            text = if (liveReviewCount > 0) s.reviewCountLabel(liveReviewCount) else s.noReviewsYet,
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1828,14 +1908,14 @@ private fun AppDetailScreen(
         var reviewText by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showReviewDialog = false },
-            title = { Text("เขียนรีวิว ${app.name}", fontWeight = FontWeight.Bold) },
+            title = { Text(s.reviewDialogTitle(app.name), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (i in 1..5) {
                             Icon(
                                 imageVector = Icons.Rounded.Star,
-                                contentDescription = "$i ดาว",
+                                contentDescription = "$i ★",
                                 tint = if (i <= starCount) ShenallColors.AmberStar else MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier
                                     .size(32.dp)
@@ -1846,7 +1926,7 @@ private fun AppDetailScreen(
                     OutlinedTextField(
                         value = reviewText,
                         onValueChange = { reviewText = it },
-                        placeholder = { Text("บอกเล่าประสบการณ์การใช้งาน...") },
+                        placeholder = { Text(s.reviewPlaceholder) },
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1857,7 +1937,7 @@ private fun AppDetailScreen(
                     onClick = {
                         showReviewDialog = false
                         scope.launch {
-                            val author = userSession?.name ?: "ผู้ใช้งาน Android"
+                            val author = userSession?.name ?: s.defaultReviewer
                             val res = withContext(Dispatchers.IO) {
                                 repository.postReview(app.id, starCount, author, reviewText)
                             }
@@ -1865,18 +1945,18 @@ private fun AppDetailScreen(
                                 liveRating = res.first
                                 liveReviewCount = res.second
                                 reviews = listOf(AppReview("new", author, starCount, reviewText, "")) + reviews
-                                snackbarHostState.showSnackbar("บันทึกรีวิวเรียบร้อย")
+                                snackbarHostState.showSnackbar(s.reviewSaved)
                             } else {
-                                snackbarHostState.showSnackbar("ส่งรีวิวไม่สำเร็จ")
+                                snackbarHostState.showSnackbar(s.reviewFailed)
                             }
                         }
                     }
                 ) {
-                    Text("ส่งรีวิว")
+                    Text(s.submitReview)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showReviewDialog = false }) { Text("ยกเลิก") }
+                TextButton(onClick = { showReviewDialog = false }) { Text(s.cancel) }
             }
         )
     }
@@ -1885,12 +1965,12 @@ private fun AppDetailScreen(
         var reason by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showReportDialog = false },
-            title = { Text("แจ้งละเมิดกฎ", fontWeight = FontWeight.Bold) },
+            title = { Text(s.reportViolation, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
-                    placeholder = { Text("ระบุปัญหาหรือการละเมิดกฎ...") },
+                    placeholder = { Text(s.reportPlaceholder) },
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1906,18 +1986,18 @@ private fun AppDetailScreen(
                                     repository.submitReport(app.id, app.name, clean, userSession?.email ?: "")
                                 }
                                 snackbarHostState.showSnackbar(
-                                    if (ok) "ส่งรายงานเรียบร้อย" else "ส่งรายงานไม่สำเร็จ"
+                                    if (ok) s.reportSent else s.reportFailed
                                 )
                             }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ShenallColors.RoseAlert)
                 ) {
-                    Text("ส่งรายงาน")
+                    Text(s.submitReport)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showReportDialog = false }) { Text("ยกเลิก") }
+                TextButton(onClick = { showReportDialog = false }) { Text(s.cancel) }
             }
         )
     }
@@ -1964,6 +2044,7 @@ private fun BackgroundDownloadsDock(
     onInstallTask: (BackgroundDownloadTask) -> Unit,
     onClearCompleted: () -> Unit
 ) {
+    val s = LocalUiStrings.current
     var expanded by remember { mutableStateOf(false) }
     val activeTasks = tasks.filter { it.stage == "downloading" }
     val lead = activeTasks.firstOrNull() ?: tasks.firstOrNull() ?: return
@@ -1986,13 +2067,13 @@ private fun BackgroundDownloadsDock(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "คิวดาวน์โหลดพื้นหลัง (${tasks.size})",
+                        s.bgQueueTitle(tasks.size),
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     TextButton(onClick = onClearCompleted) {
-                        Text("ล้างที่เสร็จแล้ว", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(s.bgQueueClear, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -2037,7 +2118,7 @@ private fun BackgroundDownloadsDock(
                             Spacer(Modifier.width(8.dp))
                             when (t.stage) {
                                 "downloading" -> TextButton(onClick = { onCancelTask(t.id) }) {
-                                    Text("ยกเลิก", color = ShenallColors.RoseAlert, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(s.cancel, color = ShenallColors.RoseAlert, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                                 "ready" -> Button(
                                     onClick = { onInstallTask(t) },
@@ -2045,10 +2126,10 @@ private fun BackgroundDownloadsDock(
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier.height(32.dp)
                                 ) {
-                                    Text("ติดตั้ง", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(s.install, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                                 else -> TextButton(onClick = { onRetryTask(t) }) {
-                                    Text("ลองใหม่", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(s.retry, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -2078,7 +2159,7 @@ private fun BackgroundDownloadsDock(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            text = if (activeTasks.size > 1) "${lead.app.name} (+${activeTasks.size - 1} คิว)" else lead.app.name,
+                            text = if (activeTasks.size > 1) s.bgQueueMore(lead.app.name, activeTasks.size - 1) else lead.app.name,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -2087,7 +2168,7 @@ private fun BackgroundDownloadsDock(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (lead.stage == "ready") "พร้อมติดตั้ง" else "${lead.percent}%",
+                            text = if (lead.stage == "ready") s.bgReady else "${lead.percent}%",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.primary
@@ -2110,7 +2191,7 @@ private fun BackgroundDownloadsDock(
                 Spacer(Modifier.width(6.dp))
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                    contentDescription = "คิวดาวน์โหลด",
+                    contentDescription = s.bgQueueTitle(tasks.size),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -2127,6 +2208,7 @@ private fun DownloadInstallDialog(
     onCancel: () -> Unit,
     onRetry: () -> Unit
 ) {
+    val s = LocalUiStrings.current
     val app = task.app
     val iconUrl = repository.resolveAssetUrl(app.iconUrl)
 
@@ -2150,7 +2232,7 @@ private fun DownloadInstallDialog(
                         onClick = onMinimize,
                         modifier = Modifier.align(Alignment.CenterEnd).size(28.dp)
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "พับลงพื้นหลัง", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Rounded.Close, contentDescription = s.minimizeToBg, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -2185,15 +2267,15 @@ private fun DownloadInstallDialog(
                     "ready" -> {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(42.dp))
                         Spacer(Modifier.height(8.dp))
-                        Text("เตรียมไฟล์ติดตั้งสำเร็จ", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                        Text("กดปุ่มด้านล่างเพื่อติดตั้งลงบนเครื่อง", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(s.dlReadyTitle, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        Text(s.dlReadyDesc, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(14.dp))
                         Button(
                             onClick = { task.apkFile?.let(onTriggerInstall) },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().height(46.dp)
                         ) {
-                            Text("ดำเนินการติดตั้ง", fontWeight = FontWeight.Bold)
+                            Text(s.dlInstallNow, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -2202,10 +2284,10 @@ private fun DownloadInstallDialog(
                         Spacer(Modifier.height(14.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = onMinimize, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
-                                Text("ปิด")
+                                Text(s.close)
                             }
                             Button(onClick = onRetry, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
-                                Text("ลองใหม่")
+                                Text(s.retry)
                             }
                         }
                     }
@@ -2222,18 +2304,18 @@ private fun DownloadInstallDialog(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(Modifier.height(10.dp))
-                        Text("กำลังดาวน์โหลดต่อแม้สลับแอปหรือพับหน้าต่าง", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(s.dlBgHint, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(14.dp))
                         OutlinedButton(
                             onClick = onMinimize,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().height(44.dp)
                         ) {
-                            Text("ดาวน์โหลดต่อในพื้นหลัง", fontWeight = FontWeight.Bold)
+                            Text(s.dlContinueBg, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.height(6.dp))
                         TextButton(onClick = onCancel) {
-                            Text("ยกเลิกการดาวน์โหลด", color = ShenallColors.RoseAlert, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(s.dlCancel, color = ShenallColors.RoseAlert, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Shenall Store</title>
+</head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f8fafc;color:#0f172a;">
+  <div style="text-align:center;padding:24px;max-width:360px;">
+    <p id="status-title" style="font-weight:700;font-size:16px;margin:0 0 8px;">กำลังนำกลับไปยัง Shenall Store...</p>
+    <p style="font-size:13px;color:#64748b;margin:0 0 16px;">หากหน้าไม่เปลี่ยนอัตโนมัติ กรุณากดปุ่มด้านล่าง</p>
+    <a href="/index.html" style="display:inline-block;padding:10px 20px;border-radius:9999px;background:#059669;color:#fff;font-weight:700;font-size:14px;text-decoration:none;">กลับหน้าหลัก</a>
+  </div>
+  <script>
+    (function () {
+      var path = (window.location.pathname || '').replace(/\/+$/, '');
+      var params = new URLSearchParams(window.location.search);
+      var isCallback = path === '/simulator/callback' || path === '/auth/callback' || params.has('code') || params.has('error');
+      if (isCallback) {
+        var payload = {
+          type: 'VELOID_AUTH_CALLBACK',
+          code: params.get('code') || '',
+          state: params.get('state') || '',
+          error: params.get('error') || '',
+          error_description: params.get('error_description') || ''
+        };
+        try {
+          if (window.opener && !window.opener.closed) {
+            window.opener.postMessage(payload, window.location.origin);
+            window.close();
+            return;
+          }
+        } catch (e) {}
+        var returnTo = '/index.html';
+        try {
+          var stored = localStorage.getItem('veloid_return_to');
+          if (stored && stored.startsWith('/') && !stored.startsWith('//') && stored.indexOf('\\') === -1) {
+            returnTo = stored;
+          }
+        } catch (e) {}
+        var q = new URLSearchParams();
+        if (payload.code) q.set('veloid_code', payload.code);
+        if (payload.state) q.set('state', payload.state);
+        if (payload.error) q.set('veloid_error', payload.error_description || payload.error);
+        var qs = q.toString();
+        window.location.replace(returnTo + (qs ? '?' + qs : ''));
+      }
+    })();
+  </script>
+</body>
+</html>

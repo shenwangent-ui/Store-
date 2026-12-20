@@ -243,7 +243,51 @@
             browserExchangeError = err;
         }
 
-        // 2. Sync verified tokens/claims with our backend (or let backend perform PKCE exchange fallback)
+        const buildLocalUser = async (rawClaims) => {
+            const c = rawClaims || {};
+            const sub = String(c.sub || c.id || '').trim();
+            const rawEmail = String(c.email || '').trim().toLowerCase();
+            if (!sub && !rawEmail) return null;
+            const email = rawEmail || `${sub.replace(/[^a-zA-Z0-9._-]/g, '_')}@veloid.user`;
+            const name = String(c.name || c.preferred_username || c.nickname || email.split('@')[0] || 'VeloID User').trim();
+            const rawAvatar = typeof (c.picture || c.avatar) === 'string' ? String(c.picture || c.avatar).trim() : '';
+            const avatar = /^https?:\/\//i.test(rawAvatar) ? rawAvatar : '';
+            const phone = String(c.phone_number || c.phone || '').trim();
+            let storeId = 'SHEN-VELO';
+            try {
+                const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email));
+                storeId = 'SHEN-' + Array.from(new Uint8Array(digest)).slice(0, 4).map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+            } catch {}
+            return {
+                email,
+                name,
+                ...(avatar ? { avatar } : {}),
+                ...(phone ? { phone } : {}),
+                ...(sub ? { sub } : {}),
+                provider: 'veloid',
+                isAdmin: false,
+                storeId,
+            };
+        };
+
+        const host = (window.location.hostname || '').toLowerCase();
+        let customApiBase = '';
+        try {
+            const saved = (localStorage.getItem('shenall_api_base') || '').trim().replace(/\/+$/, '');
+            if (/^https?:\/\//i.test(saved)) customApiBase = saved;
+        } catch {}
+        const isStaticHost = !customApiBase && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
+
+        // 2. On static hosts (e.g. GitHub Pages), persist directly from verified VeloID claims (avoids HTTP 405)
+        if (isStaticHost && claims) {
+            const localUser = await buildLocalUser(claims);
+            if (localUser) {
+                localStorage.setItem('shenall_user', JSON.stringify(localUser));
+                return localUser;
+            }
+        }
+
+        // 3. Sync verified tokens/claims with backend (or fallback to local claims on 404/405/network error)
         const sessionPayload = claims || accessToken || idToken
             ? {
                   provider: 'veloid',
@@ -258,22 +302,46 @@
                   redirectUri: tx.redirectUri || getRedirectUri(),
               };
 
-        const sessionRes = await fetch('/api/oauth/veloid/session', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(sessionPayload),
-        });
-        const sessionData = await sessionRes.json().catch(() => ({}));
-        if (!sessionRes.ok || !sessionData.success || !sessionData.user) {
+        try {
+            const sessionRes = await fetch(`${customApiBase}/api/oauth/veloid/session`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(sessionPayload),
+            });
+            if ((sessionRes.status === 404 || sessionRes.status === 405) && claims) {
+                const localUser = await buildLocalUser(claims);
+                if (localUser) {
+                    localStorage.setItem('shenall_user', JSON.stringify(localUser));
+                    return localUser;
+                }
+            }
+            const sessionData = await sessionRes.json().catch(() => ({}));
+            if (sessionRes.ok && sessionData.success && sessionData.user) {
+                localStorage.setItem('shenall_user', JSON.stringify(sessionData.user));
+                return sessionData.user;
+            }
+            if (claims) {
+                const localUser = await buildLocalUser(claims);
+                if (localUser) {
+                    localStorage.setItem('shenall_user', JSON.stringify(localUser));
+                    return localUser;
+                }
+            }
             const detail =
                 sessionData.error ||
                 (browserExchangeError && browserExchangeError.message) ||
                 'ไม่สามารถแลกเปลี่ยนโทเค็นกับ VeloID ได้';
             throw new Error(detail);
+        } catch (err) {
+            if (claims) {
+                const localUser = await buildLocalUser(claims);
+                if (localUser) {
+                    localStorage.setItem('shenall_user', JSON.stringify(localUser));
+                    return localUser;
+                }
+            }
+            throw err;
         }
-
-        localStorage.setItem('shenall_user', JSON.stringify(sessionData.user));
-        return sessionData.user;
     }
 
     async function loginWithPopup({ onProgress, onSuccess, onError } = {}) {
@@ -438,7 +506,7 @@
             return { handled: true, error: new Error(error) };
         }
         if (!code) return { handled: false };
-        const tx = readTx() || { redirectUri: 'pulsepay://auth/callback', codeVerifier: '' };
+        const tx = readTx() || { redirectUri: 'myapp://auth/callback', codeVerifier: '' };
         if (state && tx.state && state !== tx.state) {
             clearTx();
             return { handled: true, error: new Error('ค่า State ไม่ตรงกัน') };

@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private var userSession by mutableStateOf<UserSession?>(null)
     private var developerProfile by mutableStateOf<DeveloperProfile?>(null)
     private var darkMode by mutableStateOf(false)
+    private var language by mutableStateOf("th")
     private var selectedApp by mutableStateOf<StoreApp?>(null)
     private var focusedDownloadTaskId by mutableStateOf<String?>(null)
 
@@ -77,6 +78,7 @@ class MainActivity : AppCompatActivity() {
 
         repository = StoreRepository(this)
         darkMode = repository.isDarkMode()
+        language = repository.getLanguage()
         userSession = repository.loadUserSession()
         installedPackages = repository.getInstalledPackagesMap()
 
@@ -118,6 +120,7 @@ class MainActivity : AppCompatActivity() {
                     userSession = userSession,
                     developerProfile = developerProfile,
                     darkMode = darkMode,
+                    language = language,
                     downloadTasks = downloadTasks,
                     focusedDownloadTaskId = focusedDownloadTaskId,
                     selectedApp = selectedApp,
@@ -125,6 +128,10 @@ class MainActivity : AppCompatActivity() {
                     onToggleDarkMode = { enabled ->
                         darkMode = enabled
                         repository.setDarkMode(enabled)
+                    },
+                    onChangeLanguage = { newLang ->
+                        language = newLang
+                        repository.setLanguage(newLang)
                     },
                     onStartInstall = { app, arch -> startNativeDownload(app, arch) },
                     onFocusDownloadTask = { focusedDownloadTaskId = it },

@@ -698,13 +698,14 @@ function switchCategory(catId, btnElement) {
     const titleEl = document.getElementById('category-title');
     const headerEl = document.getElementById('category-header');
     if (titleEl && headerEl) {
+        const t = getI18n();
         if (catId === 'all') {
             headerEl.classList.add('hidden');
         } else {
             headerEl.classList.remove('hidden');
-            if (catId === 'apps') titleEl.innerText = 'แอปพลิเคชันทั้งหมด';
-            else if (catId === 'games') titleEl.innerText = 'เกมทั้งหมด';
-            else if (catId === 'tools') titleEl.innerText = 'เครื่องมือทั้งหมด';
+            if (catId === 'apps') titleEl.innerText = t.all_apps;
+            else if (catId === 'games') titleEl.innerText = t.all_games;
+            else if (catId === 'tools') titleEl.innerText = t.all_tools;
         }
     }
 
@@ -723,11 +724,12 @@ function createAppCardHtml(app, extraClass = '') {
         ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
         : fallbackEmoji;
 
+    const t = getI18n();
     const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
     const inst = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
-    let ctaLabel = 'รับ';
+    let ctaLabel = t.cta_get;
     if (inst) {
-        ctaLabel = (app.version && inst.version && app.version !== inst.version) ? 'อัปเดต' : 'เปิด';
+        ctaLabel = (app.version && inst.version && app.version !== inst.version) ? t.cta_update : t.cta_open;
     }
 
     return `
@@ -758,6 +760,7 @@ function createNewReleaseCardHtml(app) {
     const displayIcon = isImageSrc(app.iconUrl)
         ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
         : fallbackEmoji;
+    const t = getI18n();
 
     return `
         <div onclick="openAppDetail('${jsName}')" class="w-40 sm:w-44 shrink-0 snap-start rounded-[24px] shenall-surface p-4 flex flex-col items-center text-center shenall-press cursor-pointer hover:border-emerald-500/35">
@@ -768,7 +771,7 @@ function createNewReleaseCardHtml(app) {
             <p class="text-xs text-slate-500 dark:text-zinc-400 truncate w-full mt-0.5">${safeDev}</p>
             <div class="text-[11px] font-semibold text-slate-400 dark:text-zinc-500 mt-1.5 mb-3 tabular-nums">${safeSize} · ★ ${safeRating}</div>
             <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="w-full h-8 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors cursor-pointer">
-                รับ
+                ${t.cta_get}
             </button>
         </div>
     `;
@@ -786,6 +789,7 @@ function createTopAppCardHtml(app, rank) {
         ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
         : fallbackEmoji;
     const rankStr = String(rank).padStart(2, '0');
+    const t = getI18n();
 
     return `
         <div onclick="openAppDetail('${jsName}')" class="flex items-center gap-3.5 px-4 py-3.5 hover:bg-slate-50/80 dark:hover:bg-white/[0.03] cursor-pointer transition-colors">
@@ -798,7 +802,7 @@ function createTopAppCardHtml(app, rank) {
                 <p class="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">${safeDev} · ${safeSize} · ★ ${safeRating}</p>
             </div>
             <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="h-8 px-4 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors shrink-0 cursor-pointer">
-                รับ
+                ${t.cta_get}
             </button>
         </div>
     `;
@@ -810,6 +814,7 @@ function renderApps(filterCategory = 'all') {
     const headerEl = document.getElementById('category-header');
     if (!container) return;
     container.innerHTML = '';
+    const t = getI18n();
 
     let filteredApps = (window.appDatabase || []).filter(app => app.status === 'approved');
 
@@ -826,7 +831,7 @@ function renderApps(filterCategory = 'all') {
         });
 
         if (filteredApps.length === 0) {
-            container.innerHTML = '<div class="col-span-full rounded-3xl shenall-surface p-10 text-center text-sm text-slate-500 dark:text-zinc-400">ยังไม่มีแอปพลิเคชันในหมวดหมู่นี้</div>';
+            container.innerHTML = `<div class="col-span-full rounded-3xl shenall-surface p-10 text-center text-sm text-slate-500 dark:text-zinc-400">${escapeHtml(t.empty_cat)}</div>`;
             return;
         }
 
@@ -838,7 +843,7 @@ function renderApps(filterCategory = 'all') {
     container.className = 'flex flex-col gap-9';
 
     if (filteredApps.length === 0) {
-        container.innerHTML = '<div class="rounded-3xl shenall-surface p-10 text-center text-sm text-slate-500 dark:text-zinc-400">ยังไม่มีแอปพลิเคชันที่พร้อมแสดงผลในขณะนี้</div>';
+        container.innerHTML = `<div class="rounded-3xl shenall-surface p-10 text-center text-sm text-slate-500 dark:text-zinc-400">${escapeHtml(t.empty_all)}</div>`;
         return;
     }
 
@@ -865,8 +870,8 @@ function renderApps(filterCategory = 'all') {
         <section id="section-trending">
             <div class="flex items-baseline justify-between mb-3.5">
                 <div>
-                    <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 dark:text-white">แอปและเกมยอดฮิต</h2>
-                    <p class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">คัดตามยอดดาวน์โหลดและความนิยมล่าสุด</p>
+                    <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 dark:text-white">${escapeHtml(t.sec_trending_title)}</h2>
+                    <p class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">${escapeHtml(t.sec_trending_sub)}</p>
                 </div>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -879,8 +884,8 @@ function renderApps(filterCategory = 'all') {
         <section id="section-new">
             <div class="flex items-baseline justify-between mb-3.5">
                 <div>
-                    <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 dark:text-white">เปิดตัวมาใหม่</h2>
-                    <p class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">อัปโหลดและผ่านการตรวจสอบจากผู้พัฒนาล่าสุด</p>
+                    <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 dark:text-white">${escapeHtml(t.sec_new_title)}</h2>
+                    <p class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">${escapeHtml(t.sec_new_sub)}</p>
                 </div>
             </div>
             <div class="flex gap-3.5 overflow-x-auto hide-scrollbar pb-2 snap-x">
@@ -893,8 +898,8 @@ function renderApps(filterCategory = 'all') {
         <section id="section-top-charts">
             <div class="flex items-baseline justify-between mb-3.5">
                 <div>
-                    <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 dark:text-white">อันดับยอดนิยม (Top 10)</h2>
-                    <p class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">จัดอันดับตามความพึงพอใจและคะแนนรีวิว</p>
+                    <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 dark:text-white">${escapeHtml(t.sec_top_title)}</h2>
+                    <p class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">${escapeHtml(t.sec_top_sub)}</p>
                 </div>
             </div>
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1079,17 +1084,15 @@ function loadSettings() {
 
 function toggleNotifications(checkbox) {
     localStorage.setItem('shenall_notifications', checkbox.checked);
-    showToast(checkbox.checked ? 'เปิดการแจ้งเตือนสโตร์แล้ว' : 'ปิดการแจ้งเตือนสโตร์แล้ว');
+    const t = getI18n();
+    showToast(checkbox.checked ? t.toast_notif_on : t.toast_notif_off);
 }
 
 function toggleDarkModeSetting(checkbox) {
     localStorage.setItem('shenall_darkmode', checkbox.checked);
     applyDarkMode(checkbox.checked);
-    if (checkbox.checked) {
-        showToast("เปิดใช้งานโหมดกลางคืน (Dark Mode) แล้ว");
-    } else {
-        showToast("ปิดโหมดกลางคืน กลับสู่โหมดสว่าง แล้ว");
-    }
+    const t = getI18n();
+    showToast(checkbox.checked ? t.toast_dark_on : t.toast_dark_off);
 }
 
 function applyDarkMode(isDark) {
@@ -1120,14 +1123,367 @@ function closeLanguageModal() {
     }, 300);
 }
 
+const SHENALL_I18N = {
+    'ไทย': {
+        html_lang: 'th',
+        display_name: 'ไทย',
+        all: 'ทั้งหมด',
+        all_apps: 'แอปพลิเคชันทั้งหมด',
+        all_games: 'เกมทั้งหมด',
+        all_tools: 'เครื่องมือทั้งหมด',
+        search: 'ค้นหาแอป, เกม หรือค่ายผู้พัฒนา...',
+        review_placeholder: 'แอปนี้ดีอย่างไร? แนะนำอะไรเพิ่มเติมไหม...',
+        report_placeholder: 'อธิบายพฤติกรรมที่ผิดกฎของแอปหรือเว็บนี้...',
+        cta_get: 'รับ',
+        cta_update: 'อัปเดต',
+        cta_open: 'เปิด',
+        detail_install: 'ติดตั้งแอปพลิเคชัน',
+        detail_update: 'อัปเดตแอปพลิเคชัน',
+        detail_open: 'เปิดแอปพลิเคชัน',
+        detail_installed_sub: 'ติดตั้งบนอุปกรณ์แล้ว',
+        empty_cat: 'ยังไม่มีแอปพลิเคชันในหมวดหมู่นี้',
+        empty_all: 'ยังไม่มีแอปพลิเคชันที่พร้อมแสดงผลในขณะนี้',
+        sec_trending_title: 'แอปและเกมยอดฮิต',
+        sec_trending_sub: 'คัดตามยอดดาวน์โหลดและความนิยมล่าสุด',
+        sec_new_title: 'เปิดตัวมาใหม่',
+        sec_new_sub: 'อัปโหลดและผ่านการตรวจสอบจากผู้พัฒนาล่าสุด',
+        sec_top_title: 'อันดับยอดนิยม (Top 10)',
+        sec_top_sub: 'จัดอันดับตามความพึงพอใจและคะแนนรีวิว',
+        toast_notif_on: 'เปิดการแจ้งเตือนสโตร์แล้ว',
+        toast_notif_off: 'ปิดการแจ้งเตือนสโตร์แล้ว',
+        toast_dark_on: 'เปิดใช้งานโหมดกลางคืนแล้ว',
+        toast_dark_off: 'กลับสู่โหมดสว่างแล้ว',
+        toast_lang_changed: 'เปลี่ยนภาษาเป็น ไทย เรียบร้อยแล้ว',
+        nav_discover: 'สำรวจ',
+        cat_apps: 'แอปพลิเคชัน',
+        cat_games: 'เกม',
+        cat_tools: 'เครื่องมือ',
+        nav_console: 'คอนโซล',
+        search_short: 'ค้นหา',
+        search_hint: 'พิมพ์ชื่อแอป, เกม หรือชื่อค่ายผู้พัฒนาเพื่อค้นหาทันที',
+        hero_kicker: 'แนะนำประจำวัน',
+        hero_scanned: 'ตรวจสอบแล้ว',
+        hero_title: 'แอปสโตร์ยุคใหม่',
+        hero_desc: 'คัดสรรแอป เกม และเครื่องมือสำหรับ Android ผ่านการตรวจสแกนความปลอดภัยก่อนเผยแพร่ พร้อมติดตั้งไฟล์ APK ที่ลงนามอย่างชัดเจน',
+        hero_cta: 'สำรวจแอปยอดฮิต',
+        hero_get_now: 'ติดตั้งเลย',
+        atelier_shortcuts: 'ทางลัด',
+        atelier_title: 'สร้างและเผยแพร่แอปของคุณ',
+        atelier_desc: 'อัปโหลดไฟล์ APK หรือเว็บแอปให้ผู้ใช้งานค้นพบและติดตั้งได้ทันที ผ่านการตรวจสอบอัตโนมัติของระบบ',
+        atelier_trending: 'ดูอันดับยอดนิยม',
+        atelier_publish: 'เปิดคอนโซลผู้พัฒนา',
+        footer_publish: 'เผยแพร่แอป',
+        footer_partner: 'สมัครพาร์ทเนอร์',
+        footer_rules: 'กฎมาตรฐาน & บทลงโทษ',
+        footer_terms: 'ข้อกำหนดการใช้งาน',
+        footer_privacy: 'นโยบายความเป็นส่วนตัว',
+        back_to_store: 'กลับหน้าสโตร์',
+        report_violation_short: 'แจ้งละเมิดกฎ',
+        metric_rating: 'คะแนน',
+        metric_size: 'ขนาดไฟล์',
+        metric_downloads: 'ดาวน์โหลด',
+        ai_verified: 'ผ่านการสแกนความปลอดภัยโดย Shenall AI',
+        detail_screenshots: 'ตัวอย่างหน้าจอ',
+        detail_about: 'เกี่ยวกับแอปนี้',
+        detail_tech: 'ข้อมูลทางเทคนิค',
+        spec_version: 'เวอร์ชัน',
+        spec_android: 'รองรับ Android',
+        spec_package: 'แพ็กเกจ',
+        spec_updated: 'อัปเดตล่าสุด',
+        detail_reviews: 'คะแนนและรีวิว',
+        write_review: 'เขียนรีวิว',
+        back: 'กลับ',
+        profile_title: 'บัญชีและการตั้งค่า',
+        login_title: 'เข้าสู่ระบบ Shenall',
+        login_desc: 'ซิงก์แอปที่ติดตั้ง รีวิว และจัดการบัญชีผู้พัฒนาของคุณด้วย VeloID',
+        login_veloid: 'เข้าสู่ระบบด้วย VeloID',
+        or_divider: 'หรือ',
+        login_guest: 'เข้าชมในฐานะผู้เยี่ยมชม',
+        section_activity: 'กิจกรรมของฉัน',
+        menu_installed: 'แอปที่ติดตั้งไว้',
+        menu_updates: 'รายการอัปเดต',
+        menu_payments: 'ประวัติการชำระเงิน',
+        section_settings: 'การตั้งค่าระบบ',
+        setting_notif: 'การแจ้งเตือนสโตร์',
+        setting_notif_sub: 'แจ้งเตือนเมื่อมีอัปเดตหรือดาวน์โหลดเสร็จสิ้น',
+        setting_dark: 'โหมดกลางคืน (Dark Mode)',
+        setting_language: 'ภาษา (Language)',
+        logout: 'ออกจากระบบ',
+        manage_title: 'จัดการแอปและอัปเดต',
+        manage_tab_installed: 'ติดตั้งแล้ว',
+        manage_tab_updates: 'มีอัปเดต',
+        dock_home: 'หน้าแรก',
+        dock_search: 'ค้นหา',
+        dock_updates: 'อัปเดต',
+        dock_profile: 'บัญชี',
+        dl_hint: 'คุณสามารถพับหน้าต่างนี้เพื่อดาวน์โหลดต่อในพื้นหลังได้',
+        dl_minimize: 'ดาวน์โหลดต่อในพื้นหลัง',
+        dl_ready_title: 'ดาวน์โหลดเสร็จสิ้น',
+        dl_ready_desc: 'ไฟล์แพ็กเกจพร้อมสำหรับการติดตั้งลงบนอุปกรณ์แล้ว',
+        dl_install_now: 'ติดตั้งตอนนี้',
+        review_title: 'เขียนรีวิวแอป',
+        review_desc: 'บอกเล่าประสบการณ์การใช้งานของคุณให้ผู้ใช้คนอื่นทราบ',
+        cancel: 'ยกเลิก',
+        submit_review: 'ส่งรีวิว',
+        report_title: 'แจ้งละเมิดกฎ',
+        report_subtitle: 'รายงานปัญหาความปลอดภัยหรือเนื้อหาที่ไม่เหมาะสม',
+        report_cat_label: 'ประเภทปัญหา',
+        report_detail_label: 'รายละเอียดเพิ่มเติม',
+        submit_report: 'ส่งรายงาน',
+        lang_modal_title: 'เลือกภาษา (Language)',
+        close: 'ปิด',
+        bg_queue_title: 'คิวดาวน์โหลดพื้นหลัง',
+        bg_queue_clear: 'ล้างรายการเสร็จแล้ว'
+    },
+    'English': {
+        html_lang: 'en',
+        display_name: 'English',
+        all: 'All',
+        all_apps: 'All Apps',
+        all_games: 'All Games',
+        all_tools: 'All Tools',
+        search: 'Search apps, games, studios...',
+        review_placeholder: 'What do you like about this app? Any suggestions...',
+        report_placeholder: 'Describe the issue or policy violation...',
+        cta_get: 'Get',
+        cta_update: 'Update',
+        cta_open: 'Open',
+        detail_install: 'Install App',
+        detail_update: 'Update App',
+        detail_open: 'Open App',
+        detail_installed_sub: 'Installed on this device',
+        empty_cat: 'No apps in this category yet',
+        empty_all: 'No apps available right now',
+        sec_trending_title: 'Trending Apps & Games',
+        sec_trending_sub: 'Picked by downloads and recent popularity',
+        sec_new_title: 'New Releases',
+        sec_new_sub: 'Freshly uploaded and verified by developers',
+        sec_top_title: 'Top Charts (Top 10)',
+        sec_top_sub: 'Ranked by satisfaction and user ratings',
+        toast_notif_on: 'Store notifications enabled',
+        toast_notif_off: 'Store notifications disabled',
+        toast_dark_on: 'Dark Mode enabled',
+        toast_dark_off: 'Switched back to Light Mode',
+        toast_lang_changed: 'Language switched to English',
+        nav_discover: 'Discover',
+        cat_apps: 'Apps',
+        cat_games: 'Games',
+        cat_tools: 'Tools',
+        nav_console: 'Console',
+        search_short: 'Search',
+        search_hint: 'Type an app, game, or studio name to search instantly',
+        hero_kicker: 'Featured Today',
+        hero_scanned: 'Verified',
+        hero_title: 'Next-Gen App Store',
+        hero_desc: 'Curated Android apps, games, and tools scanned for safety before publishing with clearly signed APK installs.',
+        hero_cta: 'Explore Trending',
+        hero_get_now: 'Install Now',
+        atelier_shortcuts: 'Shortcuts',
+        atelier_title: 'Build & Publish Your App',
+        atelier_desc: 'Upload your APK or web app so users can discover and install it right away with automated safety review.',
+        atelier_trending: 'View Top Charts',
+        atelier_publish: 'Open Developer Console',
+        footer_publish: 'Publish App',
+        footer_partner: 'Become a Partner',
+        footer_rules: 'Rules & Penalties',
+        footer_terms: 'Terms of Use',
+        footer_privacy: 'Privacy Policy',
+        back_to_store: 'Back to Store',
+        report_violation_short: 'Report',
+        metric_rating: 'Rating',
+        metric_size: 'Size',
+        metric_downloads: 'Downloads',
+        ai_verified: 'Security verified by Shenall AI',
+        detail_screenshots: 'Screenshots',
+        detail_about: 'About this app',
+        detail_tech: 'Technical info',
+        spec_version: 'Version',
+        spec_android: 'Android',
+        spec_package: 'Package',
+        spec_updated: 'Updated',
+        detail_reviews: 'Ratings & Reviews',
+        write_review: 'Write Review',
+        back: 'Back',
+        profile_title: 'Account & Settings',
+        login_title: 'Sign in to Shenall',
+        login_desc: 'Sync installed apps, reviews, and your developer profile with VeloID',
+        login_veloid: 'Sign in with VeloID',
+        or_divider: 'or',
+        login_guest: 'Continue as Guest',
+        section_activity: 'My Activity',
+        menu_installed: 'Installed Apps',
+        menu_updates: 'Updates',
+        menu_payments: 'Payment History',
+        section_settings: 'System Settings',
+        setting_notif: 'Store Notifications',
+        setting_notif_sub: 'Notify when updates or downloads complete',
+        setting_dark: 'Dark Mode',
+        setting_language: 'Language',
+        logout: 'Sign Out',
+        manage_title: 'Manage Apps & Updates',
+        manage_tab_installed: 'Installed',
+        manage_tab_updates: 'Updates',
+        dock_home: 'Home',
+        dock_search: 'Search',
+        dock_updates: 'Updates',
+        dock_profile: 'Account',
+        dl_hint: 'You can minimize this window to keep downloading in the background',
+        dl_minimize: 'Continue in Background',
+        dl_ready_title: 'Download Complete',
+        dl_ready_desc: 'The package is ready to install on your device',
+        dl_install_now: 'Install Now',
+        review_title: 'Write a Review',
+        review_desc: 'Share your experience with other users',
+        cancel: 'Cancel',
+        submit_review: 'Submit Review',
+        report_title: 'Report Violation',
+        report_subtitle: 'Report security issues or inappropriate content',
+        report_cat_label: 'Issue Category',
+        report_detail_label: 'Additional Details',
+        submit_report: 'Submit Report',
+        lang_modal_title: 'Select Language',
+        close: 'Close',
+        bg_queue_title: 'Background Downloads',
+        bg_queue_clear: 'Clear Completed'
+    },
+    'จีน': {
+        html_lang: 'zh-CN',
+        display_name: '中文',
+        all: '全部',
+        all_apps: '全部应用',
+        all_games: '全部游戏',
+        all_tools: '全部工具',
+        search: '搜索应用、游戏或开发者...',
+        review_placeholder: '这款应用有什么亮点或建议...',
+        report_placeholder: '请描述该应用或网站的违规行为...',
+        cta_get: '获取',
+        cta_update: '更新',
+        cta_open: '打开',
+        detail_install: '安装应用',
+        detail_update: '更新应用',
+        detail_open: '打开应用',
+        detail_installed_sub: '已安装在此设备上',
+        empty_cat: '该分类下暂无应用',
+        empty_all: '当前暂无可显示的应用',
+        sec_trending_title: '热门应用与游戏',
+        sec_trending_sub: '根据下载量与近期热度精选',
+        sec_new_title: '最新发布',
+        sec_new_sub: '最新上传并通过开发者审核',
+        sec_top_title: '热门排行榜 (Top 10)',
+        sec_top_sub: '按满意度与用户评分排序',
+        toast_notif_on: '已开启商店通知',
+        toast_notif_off: '已关闭商店通知',
+        toast_dark_on: '已开启深色模式',
+        toast_dark_off: '已切换回浅色模式',
+        toast_lang_changed: '语言已切换为 中文',
+        nav_discover: '发现',
+        cat_apps: '应用',
+        cat_games: '游戏',
+        cat_tools: '工具',
+        nav_console: '控制台',
+        search_short: '搜索',
+        search_hint: '输入应用、游戏或开发者名称以立即搜索',
+        hero_kicker: '今日推荐',
+        hero_scanned: '已安全检测',
+        hero_title: '新一代应用商店',
+        hero_desc: '精选 Android 应用、游戏与工具，发布前均经过安全扫描，提供清晰签名的 APK 安装体验。',
+        hero_cta: '探索热门应用',
+        hero_get_now: '立即安装',
+        atelier_shortcuts: '快捷入口',
+        atelier_title: '构建并发布您的应用',
+        atelier_desc: '上传您的 APK 或网页应用，经过系统自动审核后即可让用户快速发现与安装。',
+        atelier_trending: '查看热门榜单',
+        atelier_publish: '打开开发者控制台',
+        footer_publish: '发布应用',
+        footer_partner: '成为合作伙伴',
+        footer_rules: '规则与处罚',
+        footer_terms: '使用条款',
+        footer_privacy: '隐私政策',
+        back_to_store: '返回商店',
+        report_violation_short: '举报违规',
+        metric_rating: '评分',
+        metric_size: '大小',
+        metric_downloads: '下载量',
+        ai_verified: '已通过 Shenall AI 安全检测',
+        detail_screenshots: '应用截图',
+        detail_about: '关于此应用',
+        detail_tech: '技术信息',
+        spec_version: '版本',
+        spec_android: 'Android 要求',
+        spec_package: '包名',
+        spec_updated: '最近更新',
+        detail_reviews: '评分与评论',
+        write_review: '撰写评论',
+        back: '返回',
+        profile_title: '账号与设置',
+        login_title: '登录 Shenall',
+        login_desc: '使用 VeloID 同步已安装应用、评论与开发者资料',
+        login_veloid: '使用 VeloID 登录',
+        or_divider: '或',
+        login_guest: '以访客身份浏览',
+        section_activity: '我的活动',
+        menu_installed: '已安装的应用',
+        menu_updates: '可用更新',
+        menu_payments: '付款记录',
+        section_settings: '系统设置',
+        setting_notif: '商店通知',
+        setting_notif_sub: '在有更新或下载完成时提醒我',
+        setting_dark: '深色模式 (Dark Mode)',
+        setting_language: '语言 (Language)',
+        logout: '退出登录',
+        manage_title: '管理应用与更新',
+        manage_tab_installed: '已安装',
+        manage_tab_updates: '有更新',
+        dock_home: '首页',
+        dock_search: '搜索',
+        dock_updates: '更新',
+        dock_profile: '我的',
+        dl_hint: '您可以最小化此窗口以在后台继续下载',
+        dl_minimize: '在后台继续下载',
+        dl_ready_title: '下载完成',
+        dl_ready_desc: '安装包已准备好，可立即安装到设备',
+        dl_install_now: '立即安装',
+        review_title: '撰写应用评论',
+        review_desc: '与其他用户分享您的使用体验',
+        cancel: '取消',
+        submit_review: '提交评论',
+        report_title: '举报违规',
+        report_subtitle: '举报安全问题或不当内容',
+        report_cat_label: '问题类型',
+        report_detail_label: '补充说明',
+        submit_report: '提交举报',
+        lang_modal_title: '选择语言',
+        close: '关闭',
+        bg_queue_title: '后台下载队列',
+        bg_queue_clear: '清除已完成'
+    }
+};
+
+function normalizeLangKey(lang) {
+    const raw = String(lang || '').trim().toLowerCase();
+    if (raw === 'en' || raw === 'english' || raw.startsWith('en-')) return 'English';
+    if (raw === 'zh' || raw === 'จีน' || raw === '中文' || raw === 'chinese' || raw.startsWith('zh')) return 'จีน';
+    return 'ไทย';
+}
+
+function getCurrentLang() {
+    return normalizeLangKey(localStorage.getItem('shenall_language') || 'ไทย');
+}
+
+function getI18n() {
+    return SHENALL_I18N[getCurrentLang()] || SHENALL_I18N['ไทย'];
+}
+
 function selectLanguage(lang, silent = false) {
+    const normalized = normalizeLangKey(lang);
+    const t = SHENALL_I18N[normalized] || SHENALL_I18N['ไทย'];
     const currentLangText = document.getElementById('current-language-text');
-    if (currentLangText) currentLangText.innerText = lang;
-    localStorage.setItem('shenall_language', lang);
+    if (currentLangText) currentLangText.innerText = t.display_name;
+    localStorage.setItem('shenall_language', normalized);
 
     const langs = ['th', 'en', 'zh'];
     const langMap = { 'ไทย': 'th', 'English': 'en', 'จีน': 'zh' };
-    const selected = langMap[lang];
+    const selected = langMap[normalized];
 
     langs.forEach(l => {
         const el = document.getElementById('lang-' + l);
@@ -1146,23 +1502,30 @@ function selectLanguage(lang, silent = false) {
         }
     });
 
-    applyLanguageTranslation(lang);
+    applyLanguageTranslation(normalized);
 
     if (!silent) {
         setTimeout(() => {
             closeLanguageModal();
-            showToast('เปลี่ยนภาษาเป็น ' + lang + ' เรียบร้อยแล้ว');
+            showToast(t.toast_lang_changed);
         }, 200);
     }
 }
 
 function applyLanguageTranslation(lang) {
-    const dict = {
-        'ไทย': { all: 'ทั้งหมด', apps: 'แอปพลิเคชัน', games: 'เกม', tools: 'เครื่องมือ', search: 'ค้นหาแอป, เกม หรือค่ายผู้พัฒนา...' },
-        'English': { all: 'All', apps: 'Apps', games: 'Games', tools: 'Tools', search: 'Search apps, games, studios...' },
-        'จีน': { all: '全部', apps: '应用', games: '游戏', tools: '工具', search: '搜索应用、游戏、开发者...' }
-    };
-    const t = dict[lang] || dict['ไทย'];
+    const normalized = normalizeLangKey(lang);
+    const t = SHENALL_I18N[normalized] || SHENALL_I18N['ไทย'];
+
+    document.documentElement.lang = t.html_lang;
+    const currentLangText = document.getElementById('current-language-text');
+    if (currentLangText) currentLangText.innerText = t.display_name;
+
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (key && Object.prototype.hasOwnProperty.call(t, key)) {
+            el.textContent = t[key];
+        }
+    });
 
     const tabs = document.querySelectorAll('#category-tabs button');
     if (tabs.length >= 4) {
@@ -1174,6 +1537,23 @@ function applyLanguageTranslation(lang) {
 
     const searchInput = document.getElementById('mobileSearchInput');
     if (searchInput) searchInput.placeholder = t.search;
+    const reviewInput = document.getElementById('reviewTextInput');
+    if (reviewInput) reviewInput.placeholder = t.review_placeholder;
+    const reportInput = document.getElementById('reportReasonInput');
+    if (reportInput) reportInput.placeholder = t.report_placeholder;
+
+    const activeCatBtn = document.querySelector('#category-tabs button.bg-white, #category-tabs button.dark\\:bg-zinc-800');
+    const activeCat = activeCatBtn?.getAttribute('data-category') || 'all';
+    const catTitleEl = document.getElementById('category-title');
+    if (catTitleEl && activeCat !== 'all') {
+        if (activeCat === 'apps') catTitleEl.innerText = t.all_apps;
+        else if (activeCat === 'games') catTitleEl.innerText = t.all_games;
+        else if (activeCat === 'tools') catTitleEl.innerText = t.all_tools;
+    }
+
+    if (Array.isArray(window.appDatabase) && window.appDatabase.length > 0) {
+        renderApps(activeCat);
+    }
 }
 
 // 🌟 อัปเดต Meta Tags สำหรับ SEO (ทำงานฝั่ง Client)
@@ -1349,14 +1729,15 @@ function openAppDetail(title, fallbackIcon, fallbackSize, fallbackDev, fallbackD
     const btnText = document.getElementById('btn-detail-text');
     const btnSize = document.getElementById('btn-detail-size');
 
+    const tDetail = getI18n();
     if (isUpdate) {
-        btnText.innerText = 'อัปเดตแอปพลิเคชัน';
-        btnSize.innerText = app.patch ? `Delta Patch · ${app.patch.size} (ลดขนาด 95%)` : `APK · ${downloadSize}`;
+        btnText.innerText = tDetail.detail_update;
+        btnSize.innerText = app.patch ? `Delta Patch · ${app.patch.size}` : `APK · ${downloadSize}`;
     } else if (isInstalled) {
-        btnText.innerText = 'เปิดแอปพลิเคชัน';
-        btnSize.innerText = 'ติดตั้งบนอุปกรณ์แล้ว';
+        btnText.innerText = tDetail.detail_open;
+        btnSize.innerText = tDetail.detail_installed_sub;
     } else {
-        btnText.innerText = 'ติดตั้งแอปพลิเคชัน';
+        btnText.innerText = tDetail.detail_install;
         btnSize.innerText = `APK · ${downloadSize}`;
     }
 

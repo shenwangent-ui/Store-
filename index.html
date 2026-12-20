@@ -28,18 +28,18 @@
 
                 <!-- Zone 2: Desktop Navigation (Single-line text links, no pills) -->
                 <nav class="hidden md:flex items-center gap-7 text-sm font-semibold">
-                    <button type="button" id="top-nav-all" onclick="switchCategoryFromTop('all')" class="whitespace-nowrap shrink-0 text-slate-950 dark:text-white transition-colors">สำรวจ</button>
-                    <button type="button" id="top-nav-apps" onclick="switchCategoryFromTop('apps')" class="whitespace-nowrap shrink-0 text-slate-500 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white transition-colors">แอปพลิเคชัน</button>
-                    <button type="button" id="top-nav-games" onclick="switchCategoryFromTop('games')" class="whitespace-nowrap shrink-0 text-slate-500 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white transition-colors">เกม</button>
-                    <button type="button" id="top-nav-tools" onclick="switchCategoryFromTop('tools')" class="whitespace-nowrap shrink-0 text-slate-500 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white transition-colors">เครื่องมือ</button>
-                    <a href="console.html" class="whitespace-nowrap shrink-0 text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors">Console ผู้พัฒนา</a>
+                    <button type="button" id="top-nav-all" onclick="switchCategoryFromTop('all')" data-i18n="nav_discover" class="whitespace-nowrap shrink-0 text-slate-950 dark:text-white transition-colors">สำรวจ</button>
+                    <button type="button" id="top-nav-apps" onclick="switchCategoryFromTop('apps')" data-i18n="cat_apps" class="whitespace-nowrap shrink-0 text-slate-500 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white transition-colors">แอปพลิเคชัน</button>
+                    <button type="button" id="top-nav-games" onclick="switchCategoryFromTop('games')" data-i18n="cat_games" class="whitespace-nowrap shrink-0 text-slate-500 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white transition-colors">เกม</button>
+                    <button type="button" id="top-nav-tools" onclick="switchCategoryFromTop('tools')" data-i18n="cat_tools" class="whitespace-nowrap shrink-0 text-slate-500 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white transition-colors">เครื่องมือ</button>
+                    <a href="console.html" data-i18n="nav_console" class="whitespace-nowrap shrink-0 text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors">Console ผู้พัฒนา</a>
                 </nav>
 
                 <!-- Zone 3: Instant Search + User Avatar -->
                 <div class="flex items-center gap-2.5 shrink-0">
                     <button type="button" onclick="toggleMobileSearchOverlay()" aria-label="ค้นหาแอปและเกม" class="h-9 sm:px-3.5 w-9 sm:w-auto rounded-full bg-slate-900/[0.05] dark:bg-white/[0.08] hover:bg-slate-900/[0.09] dark:hover:bg-white/[0.14] text-slate-600 dark:text-zinc-300 flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0">
                         <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
-                        <span class="hidden sm:inline text-xs font-medium text-slate-500 dark:text-zinc-400">ค้นหาแอป, ค่าย...</span>
+                        <span class="hidden sm:inline text-xs font-medium text-slate-500 dark:text-zinc-400" data-i18n="search_short">ค้นหาแอป, ค่าย...</span>
                     </button>
                     <button type="button" onclick="showProfilePage()" id="nav-profile-avatar" aria-label="โปรไฟล์ของฉัน" class="w-9 h-9 rounded-full bg-slate-900 dark:bg-zinc-800 text-white font-bold text-xs flex items-center justify-center overflow-hidden ring-1 ring-slate-900/10 dark:ring-white/15 shenall-press cursor-pointer shrink-0">
                         <svg class="w-4 h-4 opacity-85" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
@@ -60,7 +60,7 @@
                 </div>
             </div>
             <div id="mobileSearchDropdown" class="max-w-3xl w-full mx-auto flex-1 overflow-y-auto px-4 sm:px-6 py-4 pb-24">
-                <div class="text-center text-slate-400 dark:text-zinc-500 mt-10 text-sm">พิมพ์ชื่อแอป เกม หรือชื่อค่ายผู้พัฒนาเพื่อค้นหาทันที</div>
+                <div class="text-center text-slate-400 dark:text-zinc-500 mt-10 text-sm" data-i18n="search_hint">พิมพ์ชื่อแอป เกม หรือชื่อค่ายผู้พัฒนาเพื่อค้นหาทันที</div>
             </div>
         </div>
 
@@ -78,22 +78,22 @@
                         <div class="absolute inset-0 bg-gradient-to-t from-zinc-950/95 via-zinc-950/45 to-zinc-950/20"></div>
                         <div class="relative z-10 h-full flex flex-col justify-between p-6 sm:p-8">
                             <div class="flex items-center justify-between gap-3">
-                                <span id="hero-spotlight-kicker" class="text-[11px] font-bold uppercase tracking-[0.14em] text-emerald-300">แนะนำประจำวัน · SHENALL CURATED</span>
-                                <span class="text-[11px] font-medium text-white/70 hidden sm:inline">สแกนปลอดภัยด้วย AI</span>
+                                <span id="hero-spotlight-kicker" data-i18n="hero_kicker" class="text-[11px] font-bold uppercase tracking-[0.14em] text-emerald-300">แนะนำประจำวัน · SHENALL CURATED</span>
+                                <span data-i18n="hero_scanned" class="text-[11px] font-medium text-white/70 hidden sm:inline">สแกนปลอดภัยด้วย AI</span>
                             </div>
                             <div class="max-w-xl mt-12 sm:mt-16">
-                                <h1 id="hero-spotlight-title" class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-tight mb-2">
+                                <h1 id="hero-spotlight-title" data-i18n="hero_title" class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-tight mb-2">
                                     คัดสรรแอปคุณภาพ ติดตั้งได้ทันที
                                 </h1>
-                                <p id="hero-spotlight-desc" class="text-xs sm:text-sm text-zinc-300 line-clamp-2 leading-relaxed mb-5">
+                                <p id="hero-spotlight-desc" data-i18n="hero_desc" class="text-xs sm:text-sm text-zinc-300 line-clamp-2 leading-relaxed mb-5">
                                     รวมแอปพลิเคชัน เกม และเครื่องมือสำหรับ Android ที่ผ่านการตรวจสอบทุกไฟล์ ใช้งานง่าย ไม่ซับซ้อน
                                 </p>
                                 <div class="flex flex-wrap items-center gap-3">
                                     <button type="button" id="hero-spotlight-cta" onclick="scrollToStoreCatalog()" class="btn-primary text-white text-xs sm:text-sm font-bold h-11 px-5 rounded-full shadow-lg shadow-emerald-950/40 inline-flex items-center gap-2 cursor-pointer whitespace-nowrap">
-                                        <span>สำรวจแอปเด่นวันนี้</span>
+                                        <span data-i18n="hero_cta">สำรวจแอปเด่นวันนี้</span>
                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path></svg>
                                     </button>
-                                    <button type="button" id="hero-spotlight-install" onclick="openHeroQuickInstall()" class="hidden h-11 px-5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white text-xs sm:text-sm font-semibold border border-white/20 transition-colors cursor-pointer whitespace-nowrap">
+                                    <button type="button" id="hero-spotlight-install" data-i18n="hero_get_now" onclick="openHeroQuickInstall()" class="hidden h-11 px-5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white text-xs sm:text-sm font-semibold border border-white/20 transition-colors cursor-pointer whitespace-nowrap">
                                         รับเลย
                                     </button>
                                 </div>
@@ -106,23 +106,23 @@
                         <div>
                             <div class="flex items-center justify-between gap-2 mb-3">
                                 <span class="text-[11px] font-bold uppercase tracking-[0.12em] text-emerald-700 dark:text-emerald-400">SHENALL ATELIER</span>
-                                <span class="text-xs font-semibold text-slate-400 dark:text-zinc-500">เลือกทางลัด</span>
+                                <span data-i18n="atelier_shortcuts" class="text-xs font-semibold text-slate-400 dark:text-zinc-500">เลือกทางลัด</span>
                             </div>
                             <div class="relative h-28 sm:h-32 rounded-2xl overflow-hidden bg-gradient-to-br from-slate-800 to-emerald-900 mb-4">
                                 <img src="/src/assets/images/shenall_app_showcase_1797489204105.jpg" alt="Shenall Curated Collection" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-full object-cover">
                             </div>
-                            <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-snug mb-1">เข้าถึงหมวดยอดนิยมในคลิกเดียว</h2>
-                            <p class="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">เลือกดูแอปติดชาร์ต มาใหม่ หรือนำแอปของคุณขึ้นสโตร์ฟรี 0%</p>
+                            <h2 data-i18n="atelier_title" class="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-snug mb-1">เข้าถึงหมวดยอดนิยมในคลิกเดียว</h2>
+                            <p data-i18n="atelier_desc" class="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">เลือกดูแอปติดชาร์ต มาใหม่ หรือนำแอปของคุณขึ้นสโตร์ฟรี 0%</p>
                         </div>
 
                         <div class="grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-slate-900/[0.06] dark:border-white/[0.08]">
-                            <button type="button" onclick="scrollToSection('section-trending')" class="h-11 rounded-2xl bg-slate-100/90 dark:bg-zinc-800/80 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-800 dark:text-zinc-200 text-xs font-bold shenall-press cursor-pointer">
+                            <button type="button" data-i18n="atelier_trending" onclick="scrollToSection('section-trending')" class="h-11 rounded-2xl bg-slate-100/90 dark:bg-zinc-800/80 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-800 dark:text-zinc-200 text-xs font-bold shenall-press cursor-pointer">
                                 ยอดฮิต
                             </button>
                             <button type="button" onclick="scrollToSection('section-top-charts')" class="h-11 rounded-2xl bg-slate-100/90 dark:bg-zinc-800/80 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-800 dark:text-zinc-200 text-xs font-bold shenall-press cursor-pointer">
                                 Top 10
                             </button>
-                            <a href="console.html" class="h-11 rounded-2xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-xs font-bold flex items-center justify-center shenall-press">
+                            <a href="console.html" data-i18n="atelier_publish" class="h-11 rounded-2xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-xs font-bold flex items-center justify-center shenall-press">
                                 ลงแอปฟรี
                             </a>
                         </div>
@@ -179,11 +179,11 @@
                 <!-- Quiet Minimal Footer -->
                 <footer class="mt-10 pt-7 pb-4 border-t border-slate-900/[0.08] dark:border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-zinc-400">
                     <div class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 font-semibold">
-                        <button type="button" onclick="window.location.href='console.html'" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer">นำแอปขึ้นสโตร์</button>
-                        <button type="button" onclick="showMobileAlert('ระบบพาร์ทเนอร์', 'หากสนใจร่วมเป็นพาร์ทเนอร์กับเรา กรุณาติดต่อ partner@shenall.store')" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer">พาร์ทเนอร์</button>
-                        <button type="button" onclick="showLegalPage('rules')" class="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer">กฎมาตรฐาน &amp; บทลงโทษ</button>
-                        <button type="button" onclick="showLegalPage('terms')" class="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer">ข้อกำหนดการใช้งาน</button>
-                        <button type="button" onclick="showLegalPage('privacy')" class="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer">ความเป็นส่วนตัว</button>
+                        <button type="button" data-i18n="footer_publish" onclick="window.location.href='console.html'" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer">นำแอปขึ้นสโตร์</button>
+                        <button type="button" data-i18n="footer_partner" onclick="showMobileAlert('ระบบพาร์ทเนอร์', 'หากสนใจร่วมเป็นพาร์ทเนอร์กับเรา กรุณาติดต่อ partner@shenall.store')" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer">พาร์ทเนอร์</button>
+                        <button type="button" data-i18n="footer_rules" onclick="showLegalPage('rules')" class="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer">กฎมาตรฐาน &amp; บทลงโทษ</button>
+                        <button type="button" data-i18n="footer_terms" onclick="showLegalPage('terms')" class="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer">ข้อกำหนดการใช้งาน</button>
+                        <button type="button" data-i18n="footer_privacy" onclick="showLegalPage('privacy')" class="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer">ความเป็นส่วนตัว</button>
                     </div>
                     <p class="text-[11px] text-slate-400 dark:text-zinc-500">© 2026 Shenall Store</p>
                 </footer>
@@ -196,9 +196,9 @@
                 <div class="mb-5 flex items-center justify-between">
                     <button type="button" onclick="showHomePage()" class="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-zinc-200 text-xs font-bold shenall-press cursor-pointer">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M15 19l-7-7 7-7"></path></svg>
-                        <span>กลับหน้าสโตร์</span>
+                        <span data-i18n="back_to_store">กลับหน้าสโตร์</span>
                     </button>
-                    <button type="button" onclick="openReportModal()" class="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline px-2 py-2 cursor-pointer">
+                    <button type="button" data-i18n="report_violation_short" onclick="openReportModal()" class="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline px-2 py-2 cursor-pointer">
                         แจ้งละเมิดกฎ
                     </button>
                 </div>
@@ -219,15 +219,15 @@
                         <div class="grid grid-cols-3 divide-x divide-slate-900/[0.08] dark:divide-white/[0.08] py-3 mb-5 border-y border-slate-900/[0.06] dark:border-white/[0.08] text-center tabular-nums">
                             <div>
                                 <div class="font-extrabold text-slate-950 dark:text-white text-sm" id="detail-rating">4.0 <span class="text-amber-500 text-xs">★</span></div>
-                                <div class="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5">คะแนน</div>
+                                <div class="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5" data-i18n="metric_rating">คะแนน</div>
                             </div>
                             <div>
                                 <div class="font-extrabold text-slate-950 dark:text-white text-sm" id="detail-size">0 MB</div>
-                                <div class="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5">ขนาดไฟล์</div>
+                                <div class="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5" data-i18n="metric_size">ขนาดไฟล์</div>
                             </div>
                             <div>
                                 <div class="font-extrabold text-slate-950 dark:text-white text-sm" id="detail-downloads">0+</div>
-                                <div class="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5">ดาวน์โหลด</div>
+                                <div class="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5" data-i18n="metric_downloads">ดาวน์โหลด</div>
                             </div>
                         </div>
 
@@ -248,7 +248,7 @@
 
                         <div class="mt-4 flex items-center justify-center gap-1.5 text-emerald-700 dark:text-emerald-400 text-xs font-semibold">
                             <svg class="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M2.166 4.999A11.954 11.954 0 0010 1.944 11.954 11.954 0 0017.834 5c.11.65.166 1.32.166 2.001 0 5.225-3.34 9.67-8 11.317C5.34 16.67 2 12.225 2 7c0-.682.057-1.35.166-2.001zm11.541 3.708a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path></svg>
-                            <span>ตรวจสอบความปลอดภัยด้วย Shenall AI</span>
+                            <span data-i18n="ai_verified">ตรวจสอบความปลอดภัยด้วย Shenall AI</span>
                         </div>
                     </div>
 
@@ -256,35 +256,35 @@
                     <div class="lg:col-span-8 flex flex-col gap-5">
                         <!-- Media Preview Strip -->
                         <div class="rounded-[28px] shenall-surface p-5 sm:p-6">
-                            <h2 class="text-base font-extrabold text-slate-950 dark:text-white mb-3.5">ตัวอย่างหน้าจอ</h2>
+                            <h2 data-i18n="detail_screenshots" class="text-base font-extrabold text-slate-950 dark:text-white mb-3.5">ตัวอย่างหน้าจอ</h2>
                             <div id="detail-media-gallery" class="flex gap-3.5 overflow-x-auto hide-scrollbar pb-1 snap-x snap-mandatory">
                             </div>
                         </div>
 
                         <!-- About App -->
                         <div class="rounded-[28px] shenall-surface p-5 sm:p-6">
-                            <h2 class="text-base font-extrabold text-slate-950 dark:text-white mb-3">เกี่ยวกับแอปนี้</h2>
+                            <h2 data-i18n="detail_about" class="text-base font-extrabold text-slate-950 dark:text-white mb-3">เกี่ยวกับแอปนี้</h2>
                             <p id="detail-desc" class="text-sm text-slate-600 dark:text-zinc-300 leading-relaxed whitespace-pre-line">คำอธิบาย...</p>
                         </div>
 
                         <!-- Tech Specs Inset List -->
                         <div class="rounded-[28px] shenall-surface p-5 sm:p-6">
-                            <h2 class="text-base font-extrabold text-slate-950 dark:text-white mb-3">ข้อมูลทางเทคนิค</h2>
+                            <h2 data-i18n="detail_tech" class="text-base font-extrabold text-slate-950 dark:text-white mb-3">ข้อมูลทางเทคนิค</h2>
                             <div class="divide-y divide-slate-900/[0.06] dark:divide-white/[0.07]">
                                 <div class="flex justify-between items-center py-3">
-                                    <span class="text-xs text-slate-500 dark:text-zinc-400">เวอร์ชันล่าสุด</span>
+                                    <span data-i18n="spec_version" class="text-xs text-slate-500 dark:text-zinc-400">เวอร์ชันล่าสุด</span>
                                     <span class="text-xs font-bold text-slate-900 dark:text-white tabular-nums" id="tech-version">1.0.0</span>
                                 </div>
                                 <div class="flex justify-between items-center py-3">
-                                    <span class="text-xs text-slate-500 dark:text-zinc-400">รองรับ Android</span>
+                                    <span data-i18n="spec_android" class="text-xs text-slate-500 dark:text-zinc-400">รองรับ Android</span>
                                     <span class="text-xs font-bold text-slate-900 dark:text-white" id="tech-android">8.0 ขึ้นไป</span>
                                 </div>
                                 <div class="flex justify-between items-center py-3 gap-4">
-                                    <span class="text-xs text-slate-500 dark:text-zinc-400 shrink-0">แพ็กเกจ</span>
+                                    <span data-i18n="spec_package" class="text-xs text-slate-500 dark:text-zinc-400 shrink-0">แพ็กเกจ</span>
                                     <span class="text-xs font-mono font-semibold text-slate-700 dark:text-zinc-300 truncate" id="tech-package">com.example.app</span>
                                 </div>
                                 <div class="flex justify-between items-center py-3">
-                                    <span class="text-xs text-slate-500 dark:text-zinc-400">อัปเดตล่าสุด</span>
+                                    <span data-i18n="spec_updated" class="text-xs text-slate-500 dark:text-zinc-400">อัปเดตล่าสุด</span>
                                     <span class="text-xs font-bold text-slate-900 dark:text-white" id="tech-updated">เพิ่งอัปเดต</span>
                                 </div>
                             </div>
@@ -293,8 +293,8 @@
                         <!-- Ratings & Reviews -->
                         <div class="rounded-[28px] shenall-surface p-5 sm:p-6">
                             <div class="flex justify-between items-center mb-4">
-                                <h2 class="text-base font-extrabold text-slate-950 dark:text-white">คะแนนและรีวิว</h2>
-                                <button type="button" onclick="openReviewModal()" class="text-emerald-700 dark:text-emerald-400 text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 px-4 h-9 rounded-full transition-colors cursor-pointer">
+                                <h2 data-i18n="detail_reviews" class="text-base font-extrabold text-slate-950 dark:text-white">คะแนนและรีวิว</h2>
+                                <button type="button" data-i18n="write_review" onclick="openReviewModal()" class="text-emerald-700 dark:text-emerald-400 text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 px-4 h-9 rounded-full transition-colors cursor-pointer">
                                     เขียนรีวิว
                                 </button>
                             </div>
@@ -321,9 +321,9 @@
                 <div class="flex items-center justify-between mb-5">
                     <button type="button" onclick="showHomePage()" class="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-zinc-200 text-xs font-bold shenall-press cursor-pointer">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M15 19l-7-7 7-7"></path></svg>
-                        <span>กลับ</span>
+                        <span data-i18n="back">กลับ</span>
                     </button>
-                    <h1 class="text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white">บัญชีและการตั้งค่า</h1>
+                    <h1 data-i18n="profile_title" class="text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white">บัญชีและการตั้งค่า</h1>
                     <div class="w-14"></div>
                 </div>
 
@@ -332,19 +332,19 @@
                     <div class="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mb-4">
                         <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
                     </div>
-                    <h2 class="text-lg font-extrabold text-slate-950 dark:text-white mb-1.5">เข้าสู่ระบบ Shenall</h2>
-                    <p class="text-sm text-slate-500 dark:text-zinc-400 mb-5 max-w-sm">ซิงก์แอปที่ติดตั้ง รีวิว และจัดการบัญชีผู้พัฒนาของคุณด้วย VeloID</p>
-                    <button type="button" id="veloid-login-btn" onclick="loginWithVeloID()" class="w-full h-12 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-2xl transition-colors shadow-md shadow-emerald-600/20 cursor-pointer text-sm">
+                    <h2 data-i18n="login_title" class="text-lg font-extrabold text-slate-950 dark:text-white mb-1.5">เข้าสู่ระบบ Shenall</h2>
+                    <p data-i18n="login_desc" class="text-sm text-slate-500 dark:text-zinc-400 mb-5 max-w-sm">ซิงก์แอปที่ติดตั้ง รีวิว และจัดการบัญชีผู้พัฒนาของคุณด้วย VeloID</p>
+                    <button type="button" id="veloid-login-btn" data-i18n="login_veloid" onclick="loginWithVeloID()" class="w-full h-12 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-2xl transition-colors shadow-md shadow-emerald-600/20 cursor-pointer text-sm">
                         เข้าสู่ระบบด้วย VeloID
                     </button>
 
                     <div class="w-full flex items-center my-4">
                         <div class="flex-1 h-px bg-slate-200 dark:bg-zinc-800"></div>
-                        <span class="px-3 text-[11px] text-slate-400 dark:text-zinc-500 font-semibold">หรือ</span>
+                        <span data-i18n="or_divider" class="px-3 text-[11px] text-slate-400 dark:text-zinc-500 font-semibold">หรือ</span>
                         <div class="flex-1 h-px bg-slate-200 dark:bg-zinc-800"></div>
                     </div>
 
-                    <button type="button" onclick="loginAsGuest()" class="w-full h-11 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 font-bold rounded-2xl hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors text-sm cursor-pointer">
+                    <button type="button" data-i18n="login_guest" onclick="loginAsGuest()" class="w-full h-11 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 font-bold rounded-2xl hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors text-sm cursor-pointer">
                         เข้าชมในฐานะผู้เยี่ยมชม
                     </button>
                 </div>
@@ -375,13 +375,13 @@
                 <div id="profile-dev-section" class="hidden mb-6"></div>
 
                 <!-- Inset Grouped Activity List -->
-                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-2 px-2">กิจกรรมของฉัน</h3>
+                <h3 data-i18n="section_activity" class="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-2 px-2">กิจกรรมของฉัน</h3>
                 <div class="rounded-[24px] shenall-surface mb-6 overflow-hidden divide-y divide-slate-900/[0.06] dark:divide-white/[0.07]">
                     <div onclick="showManageAppsPage('installed')" class="flex items-center p-4 hover:bg-slate-50/80 dark:hover:bg-white/[0.03] cursor-pointer transition-colors">
                         <div class="w-10 h-10 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-xl flex items-center justify-center mr-3.5 shrink-0">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                         </div>
-                        <div class="flex-1 font-semibold text-sm text-slate-900 dark:text-zinc-100">แอปและเกมที่ติดตั้งไว้</div>
+                        <div data-i18n="menu_installed" class="flex-1 font-semibold text-sm text-slate-900 dark:text-zinc-100">แอปและเกมที่ติดตั้งไว้</div>
                         <div id="profile-installed-count" class="text-xs text-slate-500 dark:text-zinc-400 font-semibold mr-2 tabular-nums"></div>
                         <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 5l7 7-7 7"></path></svg>
                     </div>
@@ -389,7 +389,7 @@
                         <div class="w-10 h-10 bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 rounded-xl flex items-center justify-center mr-3.5 shrink-0">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
                         </div>
-                        <div class="flex-1 font-semibold text-sm text-slate-900 dark:text-zinc-100">อัปเดตแอปพลิเคชัน</div>
+                        <div data-i18n="menu_updates" class="flex-1 font-semibold text-sm text-slate-900 dark:text-zinc-100">อัปเดตแอปพลิเคชัน</div>
                         <div id="profile-updates-badge" class="bg-rose-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-full mr-2 hidden tabular-nums">0</div>
                         <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 5l7 7-7 7"></path></svg>
                     </div>
@@ -397,21 +397,21 @@
                         <div class="w-10 h-10 bg-violet-50 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400 rounded-xl flex items-center justify-center mr-3.5 shrink-0">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"></path></svg>
                         </div>
-                        <div class="flex-1 font-semibold text-sm text-slate-900 dark:text-zinc-100">การชำระเงินและสมัครรับข้อมูล</div>
+                        <div data-i18n="menu_payments" class="flex-1 font-semibold text-sm text-slate-900 dark:text-zinc-100">การชำระเงินและสมัครรับข้อมูล</div>
                         <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 5l7 7-7 7"></path></svg>
                     </div>
                 </div>
 
                 <!-- Inset Grouped System Settings -->
-                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-2 px-2">การตั้งค่าระบบ</h3>
+                <h3 data-i18n="section_settings" class="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-2 px-2">การตั้งค่าระบบ</h3>
                 <div class="rounded-[24px] shenall-surface mb-6 overflow-hidden divide-y divide-slate-900/[0.06] dark:divide-white/[0.07]">
                     <div class="flex items-center p-4">
                         <div class="w-10 h-10 bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 rounded-xl flex items-center justify-center mr-3.5 shrink-0">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
                         </div>
                         <div class="flex-1 min-w-0 pr-3">
-                            <div class="font-semibold text-sm text-slate-900 dark:text-zinc-100">การแจ้งเตือนสโตร์</div>
-                            <div class="text-xs text-slate-500 dark:text-zinc-400">แอปใหม่, การอัปเดต, ข่าวสาร</div>
+                            <div data-i18n="setting_notif" class="font-semibold text-sm text-slate-900 dark:text-zinc-100">การแจ้งเตือนสโตร์</div>
+                            <div data-i18n="setting_notif_sub" class="text-xs text-slate-500 dark:text-zinc-400">แอปใหม่, การอัปเดต, ข่าวสาร</div>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer shrink-0">
                             <input type="checkbox" id="setting-notifications" onchange="toggleNotifications(this)" class="sr-only peer" checked>
@@ -422,7 +422,7 @@
                         <div class="w-10 h-10 bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 rounded-xl flex items-center justify-center mr-3.5 shrink-0">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
                         </div>
-                        <div class="flex-1 font-semibold text-sm text-slate-900 dark:text-zinc-100 pr-3">โหมดกลางคืน (Dark Mode)</div>
+                        <div data-i18n="setting_dark" class="flex-1 font-semibold text-sm text-slate-900 dark:text-zinc-100 pr-3">โหมดกลางคืน (Dark Mode)</div>
                         <label class="relative inline-flex items-center cursor-pointer shrink-0">
                             <input type="checkbox" id="setting-darkmode" onchange="toggleDarkModeSetting(this)" class="sr-only peer">
                             <div class="w-12 h-7 bg-slate-200 dark:bg-zinc-700 rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-6 after:w-6 after:shadow-xs after:transition-all peer-checked:bg-emerald-500"></div>
@@ -432,13 +432,13 @@
                         <div class="w-10 h-10 bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 rounded-xl flex items-center justify-center mr-3.5 shrink-0">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129"></path></svg>
                         </div>
-                        <div class="flex-1 font-semibold text-sm text-slate-900 dark:text-zinc-100">ภาษา (Language)</div>
+                        <div data-i18n="setting_language" class="flex-1 font-semibold text-sm text-slate-900 dark:text-zinc-100">ภาษา (Language)</div>
                         <div class="text-xs font-semibold text-slate-500 dark:text-zinc-400 mr-2" id="current-language-text">ไทย</div>
                         <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 5l7 7-7 7"></path></svg>
                     </div>
                 </div>
 
-                <button type="button" id="logout-btn" onclick="logoutUser()" class="w-full hidden h-12 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 font-bold rounded-2xl hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors border border-rose-200/70 dark:border-rose-500/20 text-sm cursor-pointer">
+                <button type="button" id="logout-btn" data-i18n="logout" onclick="logoutUser()" class="w-full hidden h-12 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 font-bold rounded-2xl hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors border border-rose-200/70 dark:border-rose-500/20 text-sm cursor-pointer">
                     ออกจากระบบ
                 </button>
 
@@ -450,15 +450,15 @@
                 <div class="flex items-center justify-between mb-5">
                     <button type="button" onclick="showProfilePage()" class="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-zinc-200 text-xs font-bold shenall-press cursor-pointer">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M15 19l-7-7 7-7"></path></svg>
-                        <span>บัญชี</span>
+                        <span data-i18n="dock_profile">บัญชี</span>
                     </button>
-                    <h1 class="text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white">จัดการแอปและอัปเดต</h1>
+                    <h1 data-i18n="manage_title" class="text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white">จัดการแอปและอัปเดต</h1>
                     <div class="w-14"></div>
                 </div>
 
                 <div class="grid grid-cols-2 p-1 rounded-2xl bg-slate-200/75 dark:bg-zinc-900/90 border border-slate-900/[0.05] dark:border-white/[0.07] mb-5">
-                    <button type="button" id="tab-manage-installed" onclick="switchManageTab('installed')" class="h-10 rounded-xl bg-white dark:bg-zinc-800 text-slate-950 dark:text-white text-xs sm:text-sm font-bold shadow-xs transition-all cursor-pointer">ติดตั้งแล้ว</button>
-                    <button type="button" id="tab-manage-updates" onclick="switchManageTab('updates')" class="h-10 rounded-xl text-slate-500 dark:text-zinc-400 text-xs sm:text-sm font-semibold transition-all cursor-pointer">อัปเดต</button>
+                    <button type="button" id="tab-manage-installed" data-i18n="manage_tab_installed" onclick="switchManageTab('installed')" class="h-10 rounded-xl bg-white dark:bg-zinc-800 text-slate-950 dark:text-white text-xs sm:text-sm font-bold shadow-xs transition-all cursor-pointer">ติดตั้งแล้ว</button>
+                    <button type="button" id="tab-manage-updates" data-i18n="manage_tab_updates" onclick="switchManageTab('updates')" class="h-10 rounded-xl text-slate-500 dark:text-zinc-400 text-xs sm:text-sm font-semibold transition-all cursor-pointer">อัปเดต</button>
                 </div>
 
                 <div class="rounded-[24px] shenall-surface overflow-hidden min-h-[45vh]">
@@ -495,20 +495,20 @@
         <nav aria-label="เมนูหลักมือถือ" class="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 shenall-glass border-t border-slate-900/[0.08] dark:border-white/[0.08] px-2 flex items-center justify-around">
             <button type="button" id="dock-home" onclick="showHomePage()" class="flex flex-col items-center justify-center w-16 h-12 text-emerald-700 dark:text-emerald-400 cursor-pointer">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
-                <span class="text-[10px] font-bold mt-0.5">หน้าแรก</span>
+                <span data-i18n="dock_home" class="text-[10px] font-bold mt-0.5">หน้าแรก</span>
             </button>
             <button type="button" id="dock-search" onclick="toggleMobileSearchOverlay()" class="flex flex-col items-center justify-center w-16 h-12 text-slate-500 dark:text-zinc-400 cursor-pointer">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
-                <span class="text-[10px] font-semibold mt-0.5">ค้นหา</span>
+                <span data-i18n="dock_search" class="text-[10px] font-semibold mt-0.5">ค้นหา</span>
             </button>
             <button type="button" id="dock-updates" onclick="showManageAppsPage('updates')" class="relative flex flex-col items-center justify-center w-16 h-12 text-slate-500 dark:text-zinc-400 cursor-pointer">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                 <span id="dock-updates-dot" class="hidden absolute top-2 right-4 w-2 h-2 rounded-full bg-rose-500"></span>
-                <span class="text-[10px] font-semibold mt-0.5">อัปเดต</span>
+                <span data-i18n="dock_updates" class="text-[10px] font-semibold mt-0.5">อัปเดต</span>
             </button>
             <button type="button" id="dock-profile" onclick="showProfilePage()" class="flex flex-col items-center justify-center w-16 h-12 text-slate-500 dark:text-zinc-400 cursor-pointer">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
-                <span class="text-[10px] font-semibold mt-0.5">บัญชี</span>
+                <span data-i18n="dock_profile" class="text-[10px] font-semibold mt-0.5">บัญชี</span>
             </button>
         </nav>
 
@@ -536,8 +536,8 @@
                     <div class="progress-bar-container mb-3">
                         <div id="progressBar" class="progress-bar-fill"></div>
                     </div>
-                    <p id="downloadHintText" class="text-[11px] text-center text-slate-400 dark:text-zinc-500 mb-4">สามารถพับหน้าต่างเพื่อใช้งานส่วนอื่นต่อได้ระหว่างดาวน์โหลด</p>
-                    <button type="button" id="btnMinimizeDownload" onclick="minimizeDownloadModal()" class="w-full h-11 bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-100 font-bold rounded-2xl transition-colors text-xs cursor-pointer">
+                    <p id="downloadHintText" data-i18n="dl_hint" class="text-[11px] text-center text-slate-400 dark:text-zinc-500 mb-4">สามารถพับหน้าต่างเพื่อใช้งานส่วนอื่นต่อได้ระหว่างดาวน์โหลด</p>
+                    <button type="button" id="btnMinimizeDownload" data-i18n="dl_minimize" onclick="minimizeDownloadModal()" class="w-full h-11 bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-100 font-bold rounded-2xl transition-colors text-xs cursor-pointer">
                         ดาวน์โหลดต่อในพื้นหลัง
                     </button>
                 </div>
@@ -545,9 +545,9 @@
                     <div class="w-14 h-14 bg-emerald-100 dark:bg-emerald-950/70 rounded-full flex items-center justify-center mx-auto mb-3">
                         <svg class="w-7 h-7 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.8" d="M5 13l4 4L19 7"></path></svg>
                     </div>
-                    <h3 class="text-base font-extrabold text-slate-950 dark:text-white mb-1">เตรียมไฟล์สำเร็จ</h3>
-                    <p class="text-xs text-slate-500 dark:text-zinc-400 mb-5">กดปุ่มด้านล่างเพื่อยืนยันการติดตั้งบนอุปกรณ์</p>
-                    <button type="button" onclick="triggerSystemInstall()" class="w-full h-12 bg-slate-950 dark:bg-white text-white dark:text-slate-950 font-bold rounded-2xl hover:opacity-90 transition-opacity text-sm cursor-pointer">ดำเนินการติดตั้ง</button>
+                    <h3 data-i18n="dl_ready_title" class="text-base font-extrabold text-slate-950 dark:text-white mb-1">เตรียมไฟล์สำเร็จ</h3>
+                    <p data-i18n="dl_ready_desc" class="text-xs text-slate-500 dark:text-zinc-400 mb-5">กดปุ่มด้านล่างเพื่อยืนยันการติดตั้งบนอุปกรณ์</p>
+                    <button type="button" data-i18n="dl_install_now" onclick="triggerSystemInstall()" class="w-full h-12 bg-slate-950 dark:bg-white text-white dark:text-slate-950 font-bold rounded-2xl hover:opacity-90 transition-opacity text-sm cursor-pointer">ดำเนินการติดตั้ง</button>
                 </div>
             </div>
         </div>
@@ -556,13 +556,13 @@
         <div id="reviewModal" class="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 hidden flex-col items-center justify-end sm:justify-center p-0 sm:p-4 opacity-0 transition-opacity duration-200">
             <div class="bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 w-full max-w-md rounded-t-[28px] sm:rounded-[28px] shadow-2xl p-6 relative transform translate-y-10 transition-transform duration-200" id="reviewModalContent">
                 <div class="w-10 h-1 bg-slate-300 dark:bg-zinc-700 rounded-full mx-auto mb-4 sm:hidden"></div>
-                <h3 class="text-lg font-extrabold text-slate-950 dark:text-white mb-1 text-center">ประเมินแอปนี้</h3>
-                <p class="text-xs text-slate-500 dark:text-zinc-400 text-center mb-4">บอกเล่าประสบการณ์ของคุณให้ผู้อื่นทราบ</p>
+                <h3 data-i18n="review_title" class="text-lg font-extrabold text-slate-950 dark:text-white mb-1 text-center">ประเมินแอปนี้</h3>
+                <p data-i18n="review_desc" class="text-xs text-slate-500 dark:text-zinc-400 text-center mb-4">บอกเล่าประสบการณ์ของคุณให้ผู้อื่นทราบ</p>
                 <div class="flex justify-center space-x-2 my-4" id="star-selector"></div>
                 <textarea id="reviewTextInput" rows="4" class="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-2xl p-4 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40 mb-4 resize-none" placeholder="แอปนี้ดีอย่างไร? แนะนำอะไรเพิ่มเติมไหม..."></textarea>
                 <div class="flex gap-3">
-                    <button type="button" onclick="closeReviewModal()" class="flex-1 h-11 rounded-2xl font-bold text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 text-sm cursor-pointer">ยกเลิก</button>
-                    <button type="button" onclick="submitReview()" class="flex-1 h-11 rounded-2xl font-bold text-white bg-emerald-600 hover:bg-emerald-700 text-sm cursor-pointer">โพสต์รีวิว</button>
+                    <button type="button" data-i18n="cancel" onclick="closeReviewModal()" class="flex-1 h-11 rounded-2xl font-bold text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 text-sm cursor-pointer">ยกเลิก</button>
+                    <button type="button" data-i18n="submit_review" onclick="submitReview()" class="flex-1 h-11 rounded-2xl font-bold text-white bg-emerald-600 hover:bg-emerald-700 text-sm cursor-pointer">โพสต์รีวิว</button>
                 </div>
             </div>
         </div>
@@ -571,9 +571,9 @@
         <div id="reportModal" class="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 hidden flex-col items-center justify-end sm:justify-center p-0 sm:p-4 opacity-0 transition-opacity duration-200">
             <div class="bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 w-full max-w-md rounded-t-[28px] sm:rounded-[28px] shadow-2xl p-6 relative transform translate-y-10 transition-transform duration-200" id="reportModalContent">
                 <div class="w-10 h-1 bg-slate-300 dark:bg-zinc-700 rounded-full mx-auto mb-4 sm:hidden"></div>
-                <h3 class="text-lg font-extrabold text-slate-950 dark:text-white mb-1 text-center">แจ้งละเมิดกฎมาตรฐาน</h3>
-                <p class="text-xs text-slate-500 dark:text-zinc-400 text-center mb-4">ส่งคำร้องตรวจสอบแอป: <span id="reportAppName" class="font-bold text-slate-800 dark:text-white">-</span></p>
-                <label class="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase mb-1.5">หมวดหมู่การละเมิด *</label>
+                <h3 data-i18n="report_title" class="text-lg font-extrabold text-slate-950 dark:text-white mb-1 text-center">แจ้งละเมิดกฎมาตรฐาน</h3>
+                <p class="text-xs text-slate-500 dark:text-zinc-400 text-center mb-4"><span data-i18n="report_subtitle">ส่งคำร้องตรวจสอบแอป:</span> <span id="reportAppName" class="font-bold text-slate-800 dark:text-white">-</span></p>
+                <label data-i18n="report_cat_label" class="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase mb-1.5">หมวดหมู่การละเมิด *</label>
                 <select id="reportCategorySelect" class="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3 h-11 text-xs font-semibold text-slate-800 dark:text-white mb-3 focus:outline-none focus:ring-2 focus:ring-rose-500/40">
                     <option value="R1">R1: มัลแวร์ สปายแวร์ หรือขอสิทธิ์อันตราย</option>
                     <option value="R2">R2: เนื้อหาลามก รุนแรง พนัน หรือหลอกลวง</option>
@@ -582,11 +582,11 @@
                     <option value="R5">R5: ละเมิดข้อมูลส่วนบุคคล (PDPA / Privacy)</option>
                     <option value="R6">R6: ปั๊มยอดดาวน์โหลด หรือรีวิวปลอม</option>
                 </select>
-                <label class="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase mb-1.5">รายละเอียดปัญหาที่พบ *</label>
+                <label data-i18n="report_detail_label" class="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase mb-1.5">รายละเอียดปัญหาที่พบ *</label>
                 <textarea id="reportReasonInput" rows="3" class="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-2xl p-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/40 mb-4 resize-none" placeholder="อธิบายพฤติกรรมที่ผิดกฎของแอปหรือเว็บนี้..."></textarea>
                 <div class="flex gap-3">
-                    <button type="button" onclick="closeReportModal()" class="flex-1 h-11 rounded-2xl font-bold text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 text-sm cursor-pointer">ยกเลิก</button>
-                    <button type="button" onclick="submitAppReport()" class="flex-1 h-11 rounded-2xl font-bold text-white bg-rose-600 hover:bg-rose-700 text-sm cursor-pointer">ส่งคำร้องตรวจสอบ</button>
+                    <button type="button" data-i18n="cancel" onclick="closeReportModal()" class="flex-1 h-11 rounded-2xl font-bold text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 text-sm cursor-pointer">ยกเลิก</button>
+                    <button type="button" data-i18n="submit_report" onclick="submitAppReport()" class="flex-1 h-11 rounded-2xl font-bold text-white bg-rose-600 hover:bg-rose-700 text-sm cursor-pointer">ส่งคำร้องตรวจสอบ</button>
                 </div>
             </div>
         </div>
@@ -595,7 +595,7 @@
         <div id="languageModal" class="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 hidden flex-col items-center justify-end sm:justify-center p-0 sm:p-4 opacity-0 transition-opacity duration-200">
             <div class="bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 w-full max-w-md rounded-t-[28px] sm:rounded-[28px] shadow-2xl pt-5 pb-7 px-6 relative transform translate-y-10 transition-transform duration-200" id="languageModalContent">
                 <div class="w-10 h-1 bg-slate-300 dark:bg-zinc-700 rounded-full mx-auto mb-5 sm:hidden"></div>
-                <h3 class="text-lg font-extrabold text-slate-950 dark:text-white mb-4 text-center">เลือกภาษา</h3>
+                <h3 data-i18n="lang_modal_title" class="text-lg font-extrabold text-slate-950 dark:text-white mb-4 text-center">เลือกภาษา</h3>
 
                 <div class="space-y-2.5">
                     <div onclick="selectLanguage('ไทย')" class="flex justify-between items-center p-4 rounded-2xl border border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 cursor-pointer transition-colors" id="lang-th">
@@ -612,7 +612,7 @@
                     </div>
                 </div>
 
-                <button type="button" onclick="closeLanguageModal()" class="w-full mt-5 h-11 rounded-2xl font-bold text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 text-sm cursor-pointer">ปิด</button>
+                <button type="button" data-i18n="close" onclick="closeLanguageModal()" class="w-full mt-5 h-11 rounded-2xl font-bold text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 text-sm cursor-pointer">ปิด</button>
             </div>
         </div>
 
@@ -620,8 +620,8 @@
         <div id="bgDownloadDock" class="fixed bottom-16 md:bottom-5 left-3 right-3 md:left-auto md:right-5 md:w-96 z-40 hidden">
             <div id="bgDownloadPanel" class="hidden mb-2.5 rounded-[24px] shenall-surface shadow-2xl border border-slate-900/10 dark:border-white/10 overflow-hidden">
                 <div class="px-4 py-3 border-b border-slate-900/[0.06] dark:border-white/[0.07] flex items-center justify-between bg-slate-50/90 dark:bg-zinc-900/90">
-                    <div class="text-xs font-extrabold text-slate-950 dark:text-white">คิวดาวน์โหลดพื้นหลัง</div>
-                    <button type="button" onclick="clearCompletedBgDownloads()" class="text-[11px] font-bold text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white cursor-pointer">ล้างรายการเสร็จแล้ว</button>
+                    <div data-i18n="bg_queue_title" class="text-xs font-extrabold text-slate-950 dark:text-white">คิวดาวน์โหลดพื้นหลัง</div>
+                    <button type="button" data-i18n="bg_queue_clear" onclick="clearCompletedBgDownloads()" class="text-[11px] font-bold text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white cursor-pointer">ล้างรายการเสร็จแล้ว</button>
                 </div>
                 <div id="bgDownloadQueueList" class="max-h-64 overflow-y-auto divide-y divide-slate-900/[0.06] dark:divide-white/[0.07]"></div>
             </div>

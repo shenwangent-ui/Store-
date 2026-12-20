@@ -30,11 +30,12 @@ class StoreRepository(private val context: Context) {
         private const val KEY_CACHED_APPS = "cached_apps_json"
         private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_NOTIFICATIONS = "notifications_enabled"
+        private const val KEY_LANGUAGE = "app_language"
         private const val KEY_USER_SESSION = "user_session_json"
         private const val KEY_PKCE_TX = "veloid_pkce_tx"
         private const val DEFAULT_VELOID_CLIENT_ID = "vid_54cfbf777092132a"
         private const val DEFAULT_VELOID_ORIGIN = "https://omniauth-connect.ai.studio"
-        const val NATIVE_REDIRECT_URI = "pulsepay://auth/callback"
+        const val NATIVE_REDIRECT_URI = "myapp://auth/callback"
     }
 
     data class FetchAppsResult(
@@ -57,6 +58,24 @@ class StoreRepository(private val context: Context) {
 
     fun setNotificationsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_NOTIFICATIONS, enabled).apply()
+    }
+
+    fun getLanguage(): String {
+        val raw = prefs.getString(KEY_LANGUAGE, "th") ?: "th"
+        return when (raw.lowercase()) {
+            "en", "english" -> "en"
+            "zh", "chinese", "中文", "จีน" -> "zh"
+            else -> "th"
+        }
+    }
+
+    fun setLanguage(lang: String) {
+        val normalized = when (lang.lowercase()) {
+            "en", "english" -> "en"
+            "zh", "chinese", "中文", "จีน" -> "zh"
+            else -> "th"
+        }
+        prefs.edit().putString(KEY_LANGUAGE, normalized).apply()
     }
 
     fun saveUserSession(user: UserSession?) {
@@ -130,7 +149,10 @@ class StoreRepository(private val context: Context) {
     private fun executeHttp(
         urlStr: String,
         method: String = "GET",
-        jsonBody: String? = null
+        jsonBody: String? = null,
+        rawBody: String? = null,
+        contentType: String = "application/json; charset=UTF-8",
+        bearerToken: String? = null
     ): HttpResult {
         if (!urlStr.startsWith("https://")) {
             return HttpResult(-1, "")
@@ -140,14 +162,18 @@ class StoreRepository(private val context: Context) {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 instanceFollowRedirects = true
-                connectTimeout = 7000
-                readTimeout = 10000
+                connectTimeout = 8000
+                readTimeout = 12000
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "ShenallNativeAndroid/${BuildConfig.VERSION_NAME}")
-                if (jsonBody != null) {
+                if (!bearerToken.isNullOrBlank()) {
+                    setRequestProperty("Authorization", "Bearer $bearerToken")
+                }
+                val bodyToSend = rawBody ?: jsonBody
+                if (bodyToSend != null) {
                     doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+                    setRequestProperty("Content-Type", contentType)
+                    outputStream.use { it.write(bodyToSend.toByteArray(Charsets.UTF_8)) }
                 }
             }
             val code = conn.responseCode
@@ -158,6 +184,29 @@ class StoreRepository(private val context: Context) {
             HttpResult(-1, "")
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    private fun isStaticHostingBase(url: String): Boolean {
+        return try {
+            val host = (URL(url).host ?: "").lowercase()
+            host == "shenweb.swplayer.online" || host.endsWith(".github.io")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun decodeJwtPayload(jwt: String): JSONObject? {
+        val parts = jwt.split(".")
+        if (parts.size < 2) return null
+        return try {
+            val decoded = Base64.decode(
+                parts[1],
+                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+            )
+            JSONObject(String(decoded, Charsets.UTF_8))
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -387,15 +436,17 @@ class StoreRepository(private val context: Context) {
         var origin = DEFAULT_VELOID_ORIGIN
         var discoveryUrl = "$DEFAULT_VELOID_ORIGIN/.well-known/openid-configuration"
 
-        val cfgRes = executeHttp("${activeBaseUrl}/api/oauth/config")
-        if (cfgRes.code == 200) {
-            try {
-                val obj = JSONObject(cfgRes.body)
-                obj.optString("veloidClientId", "").takeIf { it.isNotBlank() && it != "vid_cde3d8011ceccd0f" }?.let { clientId = it }
-                obj.optString("veloidOrigin", "").takeIf { it.startsWith("http") }?.let { origin = it }
-                obj.optString("veloidDiscoveryUrl", "").takeIf { it.startsWith("http") }?.let { discoveryUrl = it }
-            } catch (_: Exception) {
-                // Use defaults
+        if (!isStaticHostingBase(activeBaseUrl)) {
+            val cfgRes = executeHttp("${activeBaseUrl}/api/oauth/config")
+            if (cfgRes.code == 200) {
+                try {
+                    val obj = JSONObject(cfgRes.body)
+                    obj.optString("veloidClientId", "").takeIf { it.isNotBlank() && it != "vid_cde3d8011ceccd0f" }?.let { clientId = it }
+                    obj.optString("veloidOrigin", "").takeIf { it.startsWith("http") }?.let { origin = it }
+                    obj.optString("veloidDiscoveryUrl", "").takeIf { it.startsWith("http") }?.let { discoveryUrl = it }
+                } catch (_: Exception) {
+                    // Use defaults
+                }
             }
         }
 
@@ -458,45 +509,139 @@ class StoreRepository(private val context: Context) {
             val tx = JSONObject(rawTx)
             val savedState = tx.optString("state", "")
             val verifier = tx.optString("codeVerifier", "")
+            val savedRedirectUri = tx.optString("redirectUri", NATIVE_REDIRECT_URI).ifBlank { NATIVE_REDIRECT_URI }
             prefs.edit().remove(KEY_PKCE_TX).apply()
 
             if (state.isNotBlank() && savedState.isNotBlank() && state != savedState) {
                 return Result.failure(IllegalStateException("ค่า State ไม่ตรงกัน (ความปลอดภัยไม่ผ่าน)"))
             }
-
-            val payload = JSONObject().apply {
-                put("provider", "veloid")
-                put("code", code)
-                put("codeVerifier", verifier)
-                put("redirectUri", NATIVE_REDIRECT_URI)
+            if (code.isBlank()) {
+                return Result.failure(IllegalStateException("ไม่ได้รับรหัสยืนยัน (code) จาก VeloID"))
             }
-            val res = executeHttp(
-                "${activeBaseUrl}/api/oauth/veloid/session",
+
+            // 1. Direct Public PKCE (S256) exchange with VeloID (no static-host backend required)
+            val cfg = resolveVeloIdConfig()
+            fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
+            val formBody =
+                "grant_type=authorization_code" +
+                    "&code=${enc(code)}" +
+                    "&redirect_uri=${enc(savedRedirectUri)}" +
+                    "&client_id=${enc(cfg.clientId)}" +
+                    "&code_verifier=${enc(verifier)}"
+
+            val tokenRes = executeHttp(
+                urlStr = cfg.tokenEndpoint,
                 method = "POST",
-                jsonBody = payload.toString()
+                rawBody = formBody,
+                contentType = "application/x-www-form-urlencoded"
             )
-            if (res.code !in 200..299) {
-                val msg = try {
-                    JSONObject(res.body).optString("error", "ไม่สามารถยืนยันตัวตนกับ VeloID ได้")
-                } catch (_: Exception) {
-                    "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ยืนยันตัวตนได้ (HTTP ${res.code})"
+
+            var mergedClaims = JSONObject()
+            var directOk = false
+            var directErrMsg: String? = null
+
+            if (tokenRes.code in 200..299 && tokenRes.body.trimStart().startsWith("{")) {
+                val tokenObj = JSONObject(tokenRes.body)
+                val idToken = tokenObj.optString("id_token", "")
+                val accessToken = tokenObj.optString("access_token", "")
+
+                if (idToken.isNotBlank()) {
+                    decodeJwtPayload(idToken)?.let { jwt ->
+                        val keys = jwt.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            mergedClaims.put(k, jwt.opt(k))
+                        }
+                    }
                 }
-                return Result.failure(IllegalStateException(msg))
+
+                if (accessToken.isNotBlank()) {
+                    val uiRes = executeHttp(
+                        urlStr = cfg.userinfoEndpoint,
+                        method = "GET",
+                        bearerToken = accessToken
+                    )
+                    if (uiRes.code in 200..299 && uiRes.body.trimStart().startsWith("{")) {
+                        val uiObj = JSONObject(uiRes.body)
+                        val keys = uiObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            mergedClaims.put(k, uiObj.opt(k))
+                        }
+                    }
+                }
+
+                directOk = mergedClaims.optString("sub", "").isNotBlank() ||
+                    mergedClaims.optString("id", "").isNotBlank() ||
+                    mergedClaims.optString("email", "").isNotBlank()
+            } else {
+                directErrMsg = try {
+                    val errObj = JSONObject(tokenRes.body)
+                    errObj.optString("error_description", "").ifBlank { errObj.optString("error", "") }.ifBlank { null }
+                } catch (_: Exception) {
+                    null
+                }
             }
 
-            val data = JSONObject(res.body)
-            val uObj = data.optJSONObject("user")
-                ?: return Result.failure(IllegalStateException("ไม่พบข้อมูลผู้ใช้จาก VeloID"))
+            if (directOk) {
+                val sub = mergedClaims.optString("sub", "").ifBlank { mergedClaims.optString("id", "") }
+                val rawEmail = mergedClaims.optString("email", "").trim().lowercase()
+                val email = rawEmail.ifBlank { "${sub.replace(Regex("[^a-zA-Z0-9._-]"), "_")}@veloid.user" }
+                val name = mergedClaims.optString("name", "")
+                    .ifBlank { mergedClaims.optString("preferred_username", "") }
+                    .ifBlank { mergedClaims.optString("nickname", "") }
+                    .ifBlank { email.substringBefore("@").ifBlank { "ผู้ใช้งาน VeloID" } }
+                val avatar = mergedClaims.optString("picture", "").ifBlank { mergedClaims.optString("avatar", "") }
+                val user = UserSession(
+                    email = email,
+                    name = name,
+                    avatar = if (avatar.startsWith("https://") || avatar.startsWith("http://")) avatar else "",
+                    provider = "veloid",
+                    sub = sub
+                )
+                saveUserSession(user)
+                if (!isStaticHostingBase(activeBaseUrl)) {
+                    try {
+                        syncUserProfile(user)
+                    } catch (_: Exception) {
+                        // Best-effort sync only
+                    }
+                }
+                return Result.success(user)
+            }
 
-            val user = UserSession(
-                email = uObj.optString("email", ""),
-                name = uObj.optString("name", "ผู้ใช้งาน VeloID"),
-                avatar = uObj.optString("avatar", ""),
-                provider = uObj.optString("provider", "veloid"),
-                sub = uObj.optString("sub", "")
-            )
-            saveUserSession(user)
-            Result.success(user)
+            // 2. Fallback to backend session endpoint only when activeBaseUrl is NOT static hosting
+            if (!isStaticHostingBase(activeBaseUrl)) {
+                val payload = JSONObject().apply {
+                    put("provider", "veloid")
+                    put("code", code)
+                    put("codeVerifier", verifier)
+                    put("redirectUri", savedRedirectUri)
+                }
+                val res = executeHttp(
+                    "${activeBaseUrl}/api/oauth/veloid/session",
+                    method = "POST",
+                    jsonBody = payload.toString()
+                )
+                if (res.code in 200..299 && res.body.trimStart().startsWith("{")) {
+                    val data = JSONObject(res.body)
+                    val uObj = data.optJSONObject("user")
+                    if (uObj != null) {
+                        val user = UserSession(
+                            email = uObj.optString("email", ""),
+                            name = uObj.optString("name", "ผู้ใช้งาน VeloID"),
+                            avatar = uObj.optString("avatar", ""),
+                            provider = uObj.optString("provider", "veloid"),
+                            sub = uObj.optString("sub", "")
+                        )
+                        saveUserSession(user)
+                        return Result.success(user)
+                    }
+                }
+            }
+
+            val finalMsg = directErrMsg ?: "ไม่สามารถแลกเปลี่ยนโทเค็นกับ VeloID ได้ (HTTP ${tokenRes.code})"
+            Result.failure(IllegalStateException(finalMsg))
         } catch (e: Exception) {
             Result.failure(e)
         }
