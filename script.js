@@ -268,6 +268,13 @@ function checkUserLoginState() {
             }
         }
 
+        const adminEmails = ['zeegodstudio04@gmail.com'];
+        const userEmailLower = String(user.email || '').trim().toLowerCase();
+        if (adminEmails.includes(userEmailLower) && !user.isAdmin) {
+            user.isAdmin = true;
+            try { localStorage.setItem('shenall_user', JSON.stringify(user)); } catch {}
+        }
+
         loggedOutView.classList.add('hidden');
         loggedInView.classList.remove('hidden');
         loggedInView.classList.add('flex');
@@ -323,17 +330,25 @@ async function loadStoreDeveloperProfileSection(user) {
         } catch {}
     }
 
+    const isAdmin = Boolean(user.isAdmin || String(user.email || '').trim().toLowerCase() === 'zeegodstudio04@gmail.com');
+    const adminBtnHtml = isAdmin
+        ? `<a href="console.html?view=admin" class="mt-2.5 w-full h-10 flex items-center justify-center bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-950/50 dark:hover:bg-red-900/50 dark:text-red-400 border border-red-200 dark:border-red-800/60 font-bold rounded-xl text-xs transition-colors">👑 โหมดแอดมิน (Admin Console)</a>`
+        : '';
+
     if (!profile) {
         devSection.classList.remove('hidden');
         devSection.innerHTML = `
-            <div class="rounded-[24px] shenall-surface p-5 flex items-center justify-between gap-4">
-                <div class="min-w-0">
-                    <div class="text-sm font-extrabold text-slate-950 dark:text-white">บัญชีผู้พัฒนาแอป (Developer)</div>
-                    <div class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">ลงทะเบียนฟรี เพื่ออัปโหลดแอปขึ้นสโตร์ได้ทันที</div>
+            <div class="rounded-[24px] shenall-surface p-5">
+                <div class="flex items-center justify-between gap-4">
+                    <div class="min-w-0">
+                        <div class="text-sm font-extrabold text-slate-950 dark:text-white">บัญชีผู้พัฒนาแอป (Developer)</div>
+                        <div class="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">ลงทะเบียนฟรี เพื่ออัปโหลดแอปขึ้นสโตร์ได้ทันที</div>
+                    </div>
+                    <a href="console.html" class="shrink-0 h-10 px-4 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-xs font-bold flex items-center shenall-press">
+                        เปิด Console
+                    </a>
                 </div>
-                <a href="console.html" class="shrink-0 h-10 px-4 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-xs font-bold flex items-center shenall-press">
-                    เปิด Console
-                </a>
+                ${adminBtnHtml}
             </div>
         `;
         return;
@@ -343,7 +358,8 @@ async function loadStoreDeveloperProfileSection(user) {
     const accountType = escapeHtml(profile.accountType || 'บุคคลทั่วไป');
     const address = escapeHtml(profile.address || 'ยังไม่ได้ระบุ');
     const website = (profile.website || '').trim();
-    const logo = profile.logoUrl || profile.logoBase64 || '';
+    const userAvatarFallback = user.avatar && /^https?:\/\//i.test(user.avatar) ? user.avatar : '';
+    const logo = profile.logoUrl || profile.logoBase64 || userAvatarFallback || '';
     const initial = escapeHtml((profile.brandName || user.name || 'D').charAt(0).toUpperCase());
     const logoHtml = isImageSrc(logo)
         ? `<img src="${escapeHtml(logo)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${initial}'">`
@@ -374,6 +390,7 @@ async function loadStoreDeveloperProfileSection(user) {
                     จัดการแอปใน Console
                 </a>
             </div>
+            ${adminBtnHtml}
         </div>
     `;
 }

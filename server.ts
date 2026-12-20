@@ -2227,10 +2227,15 @@ async function startServer() {
       const phone = String(resolvedClaims.phone_number || resolvedClaims.phone || '').trim();
       const avatar = sanitizeAvatarUrl(resolvedClaims.picture || resolvedClaims.avatar);
 
-      const adminList = (process.env.ADMIN_EMAILS || '')
-        .split(',')
-        .map((e) => e.trim().toLowerCase())
-        .filter(Boolean);
+      const adminList = Array.from(
+        new Set([
+          'zeegodstudio04@gmail.com',
+          ...(process.env.ADMIN_EMAILS || '')
+            .split(',')
+            .map((e) => e.trim().toLowerCase())
+            .filter(Boolean),
+        ])
+      );
       const hash = crypto.createHash('sha256').update(email).digest('hex').substring(0, 8).toUpperCase();
 
       const user: UserProfile = {
@@ -2288,10 +2293,15 @@ async function startServer() {
 
   app.post('/api/oauth/callback', async (req: Request, res: Response) => {
     const { code } = req.body as { code?: string };
-    const adminList = (process.env.ADMIN_EMAILS || '')
-      .split(',')
-      .map((e) => e.trim().toLowerCase())
-      .filter(Boolean);
+    const adminList = Array.from(
+      new Set([
+        'zeegodstudio04@gmail.com',
+        ...(process.env.ADMIN_EMAILS || '')
+          .split(',')
+          .map((e) => e.trim().toLowerCase())
+          .filter(Boolean),
+      ])
+    );
     const email = adminList[0] || 'user@shenall.store';
     const hash = crypto.createHash('sha256').update(email).digest('hex').substring(0, 8).toUpperCase();
     const user: UserProfile = {

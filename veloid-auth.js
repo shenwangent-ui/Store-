@@ -5,8 +5,14 @@
     const DEFAULT_ORIGIN = 'https://omniauth-connect.ai.studio';
     const DEFAULT_DISCOVERY_URL = `${DEFAULT_ORIGIN}/.well-known/openid-configuration`;
     const DEFAULT_SCOPE = 'openid profile email phone';
+    const DEFAULT_ADMIN_EMAILS = ['zeegodstudio04@gmail.com'];
     const TX_STORAGE_KEY = 'veloid_pkce_tx';
     const RETURN_TO_KEY = 'veloid_return_to';
+
+    function isAdminEmail(email) {
+        const clean = String(email || '').trim().toLowerCase();
+        return Boolean(clean && DEFAULT_ADMIN_EMAILS.includes(clean));
+    }
 
     let cachedConfig = null;
     let prefetchPromise = null;
@@ -265,7 +271,7 @@
                 ...(phone ? { phone } : {}),
                 ...(sub ? { sub } : {}),
                 provider: 'veloid',
-                isAdmin: false,
+                isAdmin: isAdminEmail(rawEmail || email),
                 storeId,
             };
         };
@@ -578,6 +584,7 @@
         ORIGIN: DEFAULT_ORIGIN,
         DISCOVERY_URL: DEFAULT_DISCOVERY_URL,
         SCOPE: DEFAULT_SCOPE,
+        isAdminEmail,
         getRedirectUri,
         loadConfig,
         loginWithPopup,

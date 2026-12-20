@@ -1,12 +1,25 @@
 const CHATCHAT_CLIENT_ID = "9c45f09626924ffc387e39a56c901fd9";
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const API_BASE_URL = ""; // เชื่อมต่อกับเซิร์ฟเวอร์ในแอปโดยตรง
+const DEFAULT_ADMIN_EMAILS = ['zeegodstudio04@gmail.com'];
+
+function isStaticConsoleHost() {
+    const host = (window.location.hostname || '').toLowerCase();
+    return !API_BASE_URL && (host.endsWith('.github.io') || host === 'shenweb.swplayer.online');
+}
+
+function isAdminUser(user) {
+    if (!user) return false;
+    if (user.isAdmin === true) return true;
+    const email = String(user.email || '').trim().toLowerCase();
+    return Boolean(email && DEFAULT_ADMIN_EMAILS.includes(email));
+}
 
 document.addEventListener("DOMContentLoaded", async () => {
     const urlParams = new URLSearchParams(window.location.search);
     const requestedView = urlParams.get('view');
-    if (requestedView === 'profile') {
-        window.requestedConsoleView = 'profile';
+    if (requestedView === 'profile' || requestedView === 'admin') {
+        window.requestedConsoleView = requestedView;
         urlParams.delete('view');
         const nextSearch = urlParams.toString();
         window.history.replaceState({}, document.title, window.location.pathname + (nextSearch ? `?${nextSearch}` : ''));
@@ -49,6 +62,19 @@ document.addEventListener("DOMContentLoaded", async () => {
 // 🌟 ฟังก์ชันดึงข้อมูลโปรไฟล์เดฟจาก Server เพื่อให้ล็อกอินเครื่องไหนข้อมูลก็ไม่หาย
 async function fetchDevProfile(email) {
     if (!email) return null;
+    if (isStaticConsoleHost()) {
+        try {
+            const local = localStorage.getItem('shenall_dev_profile_' + email);
+            if (local) {
+                const parsed = JSON.parse(local);
+                if (parsed && parsed.brandName) {
+                    window.currentDevProfile = parsed;
+                    return parsed;
+                }
+            }
+        } catch {}
+        return null;
+    }
     try {
         const res = await fetch(`${API_BASE_URL}/api/developers/${encodeURIComponent(email)}`);
         if (res.ok) {
@@ -68,6 +94,7 @@ async function fetchDevProfile(email) {
 
 // 🌟 ฟังก์ชันซิงก์โปรไฟล์เดฟขึ้น Server (ชื่อ, ไอคอน, รายละเอียด)
 async function syncDevProfileWithBackend(devProfile, email) {
+    if (isStaticConsoleHost()) return;
     try {
         await fetch(`${API_BASE_URL}/api/developers/sync`, {
             method: 'POST',
@@ -147,11 +174,16 @@ async function checkLoginState() {
 
     if (userStr) {
         const userData = JSON.parse(userStr);
+        const isAdmin = isAdminUser(userData);
+        if (isAdmin && !userData.isAdmin) {
+            userData.isAdmin = true;
+            try { localStorage.setItem('shenall_user', JSON.stringify(userData)); } catch {}
+        }
         document.getElementById('console-state-login').classList.add('hidden');
         if (logoutBtn) logoutBtn.classList.remove('hidden');
 
         // 👑 เรียกใช้ปุ่มแอดมินทันทีหลังล็อกอิน
-        renderAdminButton(Boolean(userData.isAdmin));
+        renderAdminButton(isAdmin);
 
         // 🌟 ตรวจสอบโปรไฟล์จาก Server ก่อน
         let devProfile = await fetchDevProfile(userData.email);
@@ -173,13 +205,20 @@ async function checkLoginState() {
 
             document.getElementById('console-state-register-1').classList.add('hidden');
             document.getElementById('console-state-register-2').classList.add('hidden');
-            if (window.requestedConsoleView === 'profile') {
+            if (window.requestedConsoleView === 'admin' && isAdmin) {
+                window.requestedConsoleView = null;
+                showAdminDashboard();
+            } else if (window.requestedConsoleView === 'profile') {
                 window.requestedConsoleView = null;
                 await openDevProfile();
             } else {
                 document.getElementById('console-state-dashboard').classList.remove('hidden');
                 loadDeveloperApps(userData.email);
             }
+        } else if (window.requestedConsoleView === 'admin' && isAdmin) {
+            window.requestedConsoleView = null;
+            updateDevProfileUI(null, userData.name);
+            showAdminDashboard();
         } else {
             // ยังไม่เคยลงทะเบียน ให้ไปหน้าสมัครนักพัฒนา
             window.currentDevProfile = null;
@@ -325,7 +364,8 @@ window.openDevProfile = async function() {
     const email = profile.email || user.email || '-';
     const website = (profile.website || '').trim();
     const address = (profile.address || '').trim();
-    const logo = profile.logoUrl || profile.logoBase64 || '';
+    const userAvatar = (user && typeof user.avatar === 'string' && /^https?:\/\//i.test(user.avatar)) ? user.avatar : '';
+    const logo = profile.logoUrl || profile.logoBase64 || userAvatar || '';
     const initial = escapeHtml(brand.charAt(0).toUpperCase());
 
     const logoEl = document.getElementById('dev-profile-view-logo');
@@ -361,8 +401,10 @@ window.openDevProfile = async function() {
     let appsCount = Array.isArray(window.developerApps) ? window.developerApps.length : 0;
     if (!Array.isArray(window.developerApps)) {
         try {
-            const appsRes = await fetch(`${API_BASE_URL}/api/apps`);
-            if (appsRes.ok) {
+            const appsRes = isStaticConsoleHost()
+                ? await fetch('./asset/data/store_catalog.json')
+                : await fetch(`${API_BASE_URL}/api/apps`).catch(() => fetch('./asset/data/store_catalog.json'));
+            if (appsRes && appsRes.ok) {
                 const allApps = await appsRes.json();
                 appsCount = allApps.filter(a => a.developerEmail === user.email).length;
             }
@@ -2173,7 +2215,7 @@ window.setAISuiteTab = function(tab) {
 window.showAdminDashboard = function() {
     const userStr = localStorage.getItem('shenall_user');
     const userData = userStr ? JSON.parse(userStr) : null;
-    if (!userData || !userData.isAdmin) {
+    if (!isAdminUser(userData)) {
         showToast('⛔ ไม่มีสิทธิ์เข้าถึงโหมดผู้ดูแลระบบ');
         return;
     }
@@ -2816,14 +2858,21 @@ window.loadAdminDashboard = async function() {
     container.innerHTML = '<div class="text-center py-8 text-sm text-gray-500">กำลังโหลดข้อมูลแอปพลิเคชัน...</div>';
 
     try {
-        const [appsRes, aiStatusRes, aiOverviewRes, reportsRes] = await Promise.all([
-            fetch(`${API_BASE_URL}/api/apps`),
-            fetch(`${API_BASE_URL}/api/ai-manager/status`).catch(() => null),
-            fetch(`${API_BASE_URL}/api/ai-agents/overview`).catch(() => null),
-            fetch(`${API_BASE_URL}/api/reports`).catch(() => null),
-        ]);
-        if (!appsRes.ok) throw new Error('Failed to load apps');
-        window.adminAppsList = await appsRes.json();
+        const isStatic = isStaticConsoleHost();
+        const [appsRes, aiStatusRes, aiOverviewRes, reportsRes] = isStatic
+            ? [await fetch('./asset/data/store_catalog.json'), null, null, null]
+            : await Promise.all([
+                fetch(`${API_BASE_URL}/api/apps`).catch(() => fetch('./asset/data/store_catalog.json')),
+                fetch(`${API_BASE_URL}/api/ai-manager/status`).catch(() => null),
+                fetch(`${API_BASE_URL}/api/ai-agents/overview`).catch(() => null),
+                fetch(`${API_BASE_URL}/api/reports`).catch(() => null),
+            ]);
+        let finalAppsRes = appsRes;
+        if (!finalAppsRes || !finalAppsRes.ok) {
+            finalAppsRes = await fetch('./asset/data/store_catalog.json');
+        }
+        if (!finalAppsRes || !finalAppsRes.ok) throw new Error('Failed to load apps');
+        window.adminAppsList = await finalAppsRes.json();
         const aiStatus = aiStatusRes && aiStatusRes.ok ? await aiStatusRes.json() : null;
         window.latestAISuiteOverview = aiOverviewRes && aiOverviewRes.ok ? await aiOverviewRes.json() : null;
         window.latestAdminReports = reportsRes && reportsRes.ok ? await reportsRes.json() : [];
