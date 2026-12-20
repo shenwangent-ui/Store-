@@ -112,24 +112,42 @@ interface UserProfile {
 
 // --- Optional Real Firebase Admin (Firestore "store") ---
 let db: Firestore | null = null;
-if (process.env.FIREBASE_SERVICE_ACCOUNT) {
-  try {
-    let rawSa = process.env.FIREBASE_SERVICE_ACCOUNT.trim();
-    if (rawSa.startsWith("'") && rawSa.endsWith("'")) {
-      rawSa = rawSa.slice(1, -1).trim();
+function parseFirebaseServiceAccount(rawInput: string): Record<string, unknown> {
+  let rawSa = rawInput.trim();
+  if ((rawSa.startsWith("'") && rawSa.endsWith("'")) || (rawSa.startsWith('"') && rawSa.endsWith('"'))) {
+    rawSa = rawSa.slice(1, -1).trim();
+  }
+  if (!rawSa.startsWith('{')) {
+    try {
+      const decoded = Buffer.from(rawSa, 'base64').toString('utf8').trim();
+      if (decoded.startsWith('{')) rawSa = decoded;
+    } catch {
+      // Keep original string for JSON.parse error message
     }
-    const serviceAccount = JSON.parse(rawSa);
+  }
+  const parsed = JSON.parse(rawSa) as Record<string, unknown>;
+  if (typeof parsed.private_key === 'string') {
+    parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+  }
+  return parsed;
+}
+
+if (process.env.FIREBASE_SERVICE_ACCOUNT && process.env.FIREBASE_SERVICE_ACCOUNT.trim()) {
+  try {
+    const serviceAccount = parseFirebaseServiceAccount(process.env.FIREBASE_SERVICE_ACCOUNT);
     const firebaseApp = getApps().length
       ? getApp()
       : initializeApp({
-          credential: cert(serviceAccount),
+          credential: cert(serviceAccount as Parameters<typeof cert>[0]),
         });
     db = getFirestore(firebaseApp, 'store');
     console.log('✅ Connected to Firebase Firestore ("store")');
   } catch (err) {
-    console.warn('⚠️ FIREBASE_SERVICE_ACCOUNT invalid, using in-memory fallback:', (err as Error).message);
+    console.warn('⚠️ FIREBASE_SERVICE_ACCOUNT invalid, using fallback catalog:', (err as Error).message);
     db = null;
   }
+} else {
+  console.warn('⚠️ FIREBASE_SERVICE_ACCOUNT is missing — serving fallback asset/data/store_catalog.json instead of live Firestore!');
 }
 
 // --- Optional Real Cloudflare R2 (S3) ---
