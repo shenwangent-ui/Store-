@@ -2974,7 +2974,7 @@ async function startServer() {
   });
 
   // --- Static & Frontend Serving ---
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.NODE_ENV !== 'production' && !process.env.RENDER) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -2990,6 +2990,7 @@ async function startServer() {
           html = html.replace('</head>', '    <meta name="shenall-backend" content="active">\n</head>');
         }
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
         res.send(html);
       } catch {
         res.sendFile(filePath);

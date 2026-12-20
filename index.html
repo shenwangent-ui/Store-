@@ -661,6 +661,7 @@
         }
 
         function isShenallStaticHost() {
+            if (document.querySelector('meta[name="shenall-backend"][content="active"]')) return false;
             if (getShenallApiBase()) return false;
             const host = (window.location.hostname || '').toLowerCase();
             return host.endsWith('.github.io') || host === 'shenweb.swplayer.online';
