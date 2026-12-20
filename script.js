@@ -1547,10 +1547,10 @@ function applyLanguageTranslation(lang) {
 
     const tabs = document.querySelectorAll('#category-tabs button');
     if (tabs.length >= 4) {
-        tabs[0].innerText = t.all;
-        tabs[1].innerText = t.apps;
-        tabs[2].innerText = t.games;
-        tabs[3].innerText = t.tools;
+        tabs[0].innerText = t.all || 'ทั้งหมด';
+        tabs[1].innerText = t.cat_apps || t.apps || 'แอปพลิเคชัน';
+        tabs[2].innerText = t.cat_games || t.games || 'เกม';
+        tabs[3].innerText = t.cat_tools || t.tools || 'เครื่องมือ';
     }
 
     const searchInput = document.getElementById('mobileSearchInput');
