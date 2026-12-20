@@ -164,7 +164,11 @@ const R2_ENDPOINT = cleanEnvVal(process.env.R2_ENDPOINT);
 const R2_ACCESS_KEY_ID = cleanEnvVal(process.env.R2_ACCESS_KEY_ID);
 const R2_SECRET_ACCESS_KEY = cleanEnvVal(process.env.R2_SECRET_ACCESS_KEY);
 const R2_BUCKET_NAME = cleanEnvVal(process.env.R2_BUCKET_NAME) || 'shenall-store';
-const R2_PUBLIC_URL = cleanEnvVal(process.env.R2_PUBLIC_URL).replace(/\/+$/, '');
+const rawR2PublicUrl = cleanEnvVal(process.env.R2_PUBLIC_URL).replace(/\/+$/, '');
+const R2_PUBLIC_URL = /^https?:\/\//i.test(rawR2PublicUrl) ? rawR2PublicUrl : '';
+if (rawR2PublicUrl && !R2_PUBLIC_URL) {
+  console.warn('⚠️ R2_PUBLIC_URL must start with https:// (ignoring invalid/placeholder value)');
+}
 if (R2_ENDPOINT && R2_ACCESS_KEY_ID && R2_SECRET_ACCESS_KEY) {
   const normalizedEndpoint = /^https?:\/\//i.test(R2_ENDPOINT) ? R2_ENDPOINT : `https://${R2_ENDPOINT}`;
   s3 = new S3Client({
@@ -1571,13 +1575,34 @@ async function startServer() {
     });
   });
 
+  const repairStoredMediaUrl = (raw: unknown): unknown => {
+    if (typeof raw !== 'string' || !R2_PUBLIC_URL) return raw;
+    const prefix = 'ใส่_R2_Public_URL_ของคุณที่นี่/';
+    if (raw.startsWith(prefix)) {
+      return `${R2_PUBLIC_URL}/${raw.slice(prefix.length)}`;
+    }
+    return raw;
+  };
+
+  const repairAppMediaUrls = (app: Record<string, unknown>): Record<string, unknown> => {
+    if (!R2_PUBLIC_URL) return app;
+    const next: Record<string, unknown> = { ...app };
+    if (next.iconUrl) next.iconUrl = repairStoredMediaUrl(next.iconUrl);
+    if (next.apkUrl) next.apkUrl = repairStoredMediaUrl(next.apkUrl);
+    if (next.videoUrl) next.videoUrl = repairStoredMediaUrl(next.videoUrl);
+    if (Array.isArray(next.screenshotUrls)) {
+      next.screenshotUrls = next.screenshotUrls.map(repairStoredMediaUrl);
+    }
+    return next;
+  };
+
   // --- Apps CRUD ---
   app.get('/api/apps', async (_req: Request, res: Response) => {
     if (db) {
       try {
         const snapshot = await db.collection('apps').get();
         const apps: Record<string, unknown>[] = [];
-        snapshot.forEach((doc) => apps.push({ id: doc.id, ...doc.data() }));
+        snapshot.forEach((doc) => apps.push(repairAppMediaUrls({ id: doc.id, ...doc.data() })));
         res.json(apps);
         return;
       } catch (err) {
@@ -1586,7 +1611,7 @@ async function startServer() {
         return;
       }
     }
-    res.json(appsStore);
+    res.json(appsStore.map((a) => repairAppMediaUrls(a as unknown as Record<string, unknown>)));
   });
 
   app.post('/api/apps', async (req: Request, res: Response) => {
