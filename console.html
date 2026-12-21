@@ -91,6 +91,25 @@
                         <div class="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">ที่อยู่สำหรับการติดต่อ</div>
                         <div id="dev-profile-view-address" class="font-medium text-gray-800 whitespace-pre-line">-</div>
                     </div>
+                    <div class="bg-emerald-50/70 rounded-2xl p-4 border border-emerald-200 sm:col-span-2">
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                            <div class="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">💳 บัญชีรับเงินรายได้ (PromptPay / ธนาคาร)</div>
+                            <button onclick="openEditDevProfileForm()" class="text-[11px] font-bold text-emerald-700 hover:underline">ตั้งค่า / แก้ไข</button>
+                        </div>
+                        <div id="dev-profile-view-payout-channel" class="font-bold text-gray-900 text-sm">ยังไม่ได้ผูกบัญชีรับเงิน</div>
+                        <div id="dev-profile-view-payout-number" class="font-mono text-xs text-gray-700 mt-0.5"></div>
+                        <div id="dev-profile-view-payout-holder" class="text-xs text-gray-500 mt-0.5"></div>
+                    </div>
+                </div>
+
+                <div class="border-t border-gray-100 pt-5 mb-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <h3 class="text-sm font-black text-gray-900">💸 ประวัติการรับโอนเงินจากสโตร์</h3>
+                        <span id="dev-payout-total-badge" class="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">รับแล้ว ฿0</span>
+                    </div>
+                    <div id="dev-payout-history-list" class="space-y-2.5 max-h-64 overflow-y-auto">
+                        <div class="text-xs text-gray-400 bg-gray-50 rounded-xl p-4 text-center">ยังไม่มีรายการโอนเงินเข้าบัญชี</div>
+                    </div>
                 </div>
 
                 <div class="flex flex-col sm:flex-row gap-3 pt-2">
@@ -178,6 +197,47 @@
                         <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">เว็บไซต์ (ถ้ามี)</label>
                         <input type="url" id="devWebsite" placeholder="https://..." class="w-full border border-gray-300 rounded-xl px-5 py-3 text-base focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none">
                     </div>
+
+                    <!-- 💳 บัญชีรับเงินค่าย -->
+                    <div class="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-5 space-y-4">
+                        <div>
+                            <h3 class="text-sm font-black text-emerald-900">💳 บัญชีรับเงินรายได้ของค่าย (แนะนำให้กรอก)</h3>
+                            <p class="text-xs text-emerald-700 mt-0.5">ใช้สำหรับให้แอดมินโอนเงินส่วนแบ่งรายได้ (Paid / IAP) เมื่อปิดรอบบัญชี</p>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">ช่องทางรับเงิน</label>
+                                <select id="devPayoutMethod" onchange="toggleDevPayoutBankField()" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-sm font-semibold focus:border-emerald-500 outline-none">
+                                    <option value="promptpay">PromptPay (พร้อมเพย์)</option>
+                                    <option value="bank">บัญชีธนาคาร</option>
+                                </select>
+                            </div>
+                            <div id="devPayoutBankGroup" class="hidden">
+                                <label class="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">ชื่อธนาคาร</label>
+                                <select id="devPayoutBankName" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-sm font-semibold focus:border-emerald-500 outline-none">
+                                    <option value="ธนาคารกสิกรไทย (KBank)">ธนาคารกสิกรไทย (KBank)</option>
+                                    <option value="ธนาคารไทยพาณิชย์ (SCB)">ธนาคารไทยพาณิชย์ (SCB)</option>
+                                    <option value="ธนาคารกรุงเทพ (BBL)">ธนาคารกรุงเทพ (BBL)</option>
+                                    <option value="ธนาคารกรุงไทย (KTB)">ธนาคารกรุงไทย (KTB)</option>
+                                    <option value="ธนาคารกรุงศรีอยุธยา (BAY)">ธนาคารกรุงศรีอยุธยา (BAY)</option>
+                                    <option value="ธนาคารทหารไทยธนชาต (ttb)">ธนาคารทหารไทยธนชาต (ttb)</option>
+                                    <option value="ธนาคารออมสิน (GSB)">ธนาคารออมสิน (GSB)</option>
+                                    <option value="ธนาคารอื่นๆ">ธนาคารอื่นๆ</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label id="devPayoutNumberLabel" class="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">เบอร์ PromptPay / เลขบัตรประชาชน</label>
+                                <input type="text" id="devPayoutAccountNumber" placeholder="เช่น 0812345678" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-sm font-mono focus:border-emerald-500 outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">ชื่อบัญชีผู้รับเงิน</label>
+                                <input type="text" id="devPayoutAccountName" placeholder="ชื่อ-นามสกุล หรือชื่อบริษัท" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-sm focus:border-emerald-500 outline-none">
+                            </div>
+                        </div>
+                    </div>
+
                     <button id="dev-register-submit-btn" onclick="completeDevRegistration()" class="w-full mt-4 bg-gray-900 text-white font-bold py-4 rounded-xl hover:bg-gray-800 transition-colors text-base shadow-md">
                         ยืนยันการสมัครบัญชี
                     </button>
@@ -643,6 +703,57 @@
             <div class="mt-8 bg-gray-900 rounded-lg p-4 text-xs text-green-400 font-mono text-left h-32 overflow-hidden border border-gray-700">
                 <div id="aiScanLogs" class="space-y-1 opacity-70"></div>
             </div>
+        </div>
+    </div>
+
+    <!-- 💸 Admin Payout Confirmation Modal -->
+    <div id="adminPayoutModal" class="fixed inset-0 bg-gray-900/75 backdrop-blur-xs z-200 hidden items-center justify-center p-4">
+        <div class="bg-white w-full max-w-md rounded-3xl shadow-2xl border border-gray-100 p-6 space-y-4">
+            <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                <h3 class="text-base font-black text-gray-900">💸 ยืนยันโอนเงินให้ค่ายผู้พัฒนา</h3>
+                <button onclick="closeAdminPayoutModal()" class="text-gray-400 hover:text-gray-700 font-bold text-lg px-2">✕</button>
+            </div>
+            <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs space-y-1.5">
+                <div class="font-black text-emerald-950 text-sm" id="adminPayoutStudioName">-</div>
+                <div class="text-emerald-800" id="adminPayoutEmail">-</div>
+                <div class="pt-2 border-t border-emerald-200/70 flex items-center justify-between gap-2">
+                    <div>
+                        <div class="font-bold text-gray-800" id="adminPayoutBankInfo">-</div>
+                        <div class="font-mono text-sm font-black text-emerald-800" id="adminPayoutAccNo">-</div>
+                        <div class="text-gray-600" id="adminPayoutAccHolder">-</div>
+                    </div>
+                    <button type="button" onclick="copyAdminPayoutNumber()" class="px-3 py-1.5 bg-white border border-emerald-300 text-emerald-800 font-bold rounded-lg hover:bg-emerald-100 shrink-0">📋 คัดลอกเลข</button>
+                </div>
+            </div>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">จำนวนเงินที่โอน (บาท) *</label>
+                    <input type="number" step="0.01" id="adminPayoutAmount" class="w-full border border-gray-300 rounded-xl px-4 py-2.5 text-sm font-mono font-bold focus:border-emerald-500 outline-none">
+                </div>
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">แนบสลิปโอนเงิน (รูปภาพ)</label>
+                    <input type="file" id="adminPayoutSlipInput" accept="image/*" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs bg-gray-50">
+                </div>
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">หมายเหตุ (ถ้ามี)</label>
+                    <input type="text" id="adminPayoutNote" placeholder="เช่น ปิดรอบบัญชีประจำเดือน" class="w-full border border-gray-300 rounded-xl px-4 py-2.5 text-xs focus:border-emerald-500 outline-none">
+                </div>
+            </div>
+            <div class="flex gap-2 pt-2">
+                <button type="button" onclick="closeAdminPayoutModal()" class="flex-1 py-3 bg-gray-100 text-gray-700 font-bold text-xs rounded-xl hover:bg-gray-200">ยกเลิก</button>
+                <button type="button" id="adminPayoutSubmitBtn" onclick="submitAdminPayoutConfirmation()" class="flex-1 py-3 bg-emerald-600 text-white font-bold text-xs rounded-xl hover:bg-emerald-700 shadow-sm">✅ ยืนยันโอนเงินแล้ว</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 🖼️ Payout Slip Lightbox Modal -->
+    <div id="payoutSlipModal" onclick="if(event.target===this) closePayoutSlipModal()" class="fixed inset-0 bg-black/80 backdrop-blur-xs z-200 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-md w-full p-4 space-y-3 shadow-2xl">
+            <div class="flex items-center justify-between">
+                <span class="text-sm font-black text-gray-900">🧾 หลักฐานสลิปการโอนเงิน</span>
+                <button onclick="closePayoutSlipModal()" class="text-gray-500 hover:text-gray-800 font-bold px-2">✕</button>
+            </div>
+            <img id="payoutSlipPreviewImg" src="" alt="สลิปโอนเงิน" class="w-full max-h-[70vh] object-contain rounded-2xl bg-gray-50 border border-gray-100">
         </div>
     </div>
 

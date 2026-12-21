@@ -399,6 +399,9 @@ window.openDevProfile = async function() {
     const websiteEl = document.getElementById('dev-profile-view-website');
     const addressEl = document.getElementById('dev-profile-view-address');
     const appsCountEl = document.getElementById('dev-profile-view-apps-count');
+    const payoutChannelEl = document.getElementById('dev-profile-view-payout-channel');
+    const payoutNumberEl = document.getElementById('dev-profile-view-payout-number');
+    const payoutHolderEl = document.getElementById('dev-profile-view-payout-holder');
 
     if (brandEl) brandEl.innerText = brand;
     if (typeBadgeEl) typeBadgeEl.innerText = accountType;
@@ -410,6 +413,22 @@ window.openDevProfile = async function() {
             websiteEl.innerHTML = `<a href="${escapeHtml(website)}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline">${escapeHtml(website)}</a>`;
         } else {
             websiteEl.innerText = website || 'ยังไม่ได้ระบุ';
+        }
+    }
+
+    const pNum = (profile.payoutAccountNumber || '').trim();
+    const pMethod = profile.payoutMethod === 'bank' ? 'bank' : (pNum ? 'promptpay' : '');
+    const pBank = (profile.payoutBankName || '').trim();
+    const pHolder = (profile.payoutAccountName || '').trim();
+    if (payoutChannelEl && payoutNumberEl && payoutHolderEl) {
+        if (pNum) {
+            payoutChannelEl.innerText = pMethod === 'bank' ? (pBank || 'บัญชีธนาคาร') : 'PromptPay (พร้อมเพย์)';
+            payoutNumberEl.innerText = `เลขบัญชี / พร้อมเพย์: ${pNum}`;
+            payoutHolderEl.innerText = pHolder ? `ชื่อบัญชี: ${pHolder}` : '';
+        } else {
+            payoutChannelEl.innerText = 'ยังไม่ได้ผูกบัญชีรับเงิน (กรุณากดตั้งค่าเพื่อรับรายได้)';
+            payoutNumberEl.innerText = '';
+            payoutHolderEl.innerText = '';
         }
     }
 
@@ -425,10 +444,82 @@ window.openDevProfile = async function() {
     }
     if (appsCountEl) appsCountEl.innerText = `แอปในค่ายที่เผยแพร่/รออนุมัติ: ${appsCount} รายการ`;
 
+    loadDeveloperPayoutHistory(user.email);
+
     document.querySelectorAll('[id^="console-state-"]').forEach(el => el.classList.add('hidden'));
     const profileSection = document.getElementById('console-state-profile');
     if (profileSection) profileSection.classList.remove('hidden');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+};
+
+window.toggleDevPayoutBankField = function() {
+    const methodEl = document.getElementById('devPayoutMethod');
+    const bankGroup = document.getElementById('devPayoutBankGroup');
+    const numLabel = document.getElementById('devPayoutNumberLabel');
+    const numInput = document.getElementById('devPayoutAccountNumber');
+    if (!methodEl) return;
+    const isBank = methodEl.value === 'bank';
+    if (bankGroup) bankGroup.classList.toggle('hidden', !isBank);
+    if (numLabel) numLabel.innerText = isBank ? 'เลขที่บัญชีธนาคาร' : 'เบอร์ PromptPay / เลขบัตรประชาชน';
+    if (numInput) numInput.placeholder = isBank ? 'เช่น 123-4-56789-0' : 'เช่น 0812345678';
+};
+
+async function loadDeveloperPayoutHistory(email) {
+    const listEl = document.getElementById('dev-payout-history-list');
+    const badgeEl = document.getElementById('dev-payout-total-badge');
+    if (!listEl) return;
+    if (!email || isStaticConsoleHost()) {
+        listEl.innerHTML = '<div class="text-xs text-gray-400 bg-gray-50 rounded-xl p-4 text-center">ยังไม่มีรายการโอนเงินเข้าบัญชี</div>';
+        if (badgeEl) badgeEl.innerText = 'รับแล้ว ฿0';
+        return;
+    }
+    try {
+        const res = await fetch(`${API_BASE_URL}/api/payouts?email=${encodeURIComponent(email)}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error('Load payouts failed');
+        const payouts = await res.json();
+        const total = Array.isArray(payouts) ? payouts.reduce((s, p) => s + Number(p.amount || 0), 0) : 0;
+        if (badgeEl) badgeEl.innerText = `รับแล้ว ฿${total.toLocaleString()}`;
+        if (!Array.isArray(payouts) || payouts.length === 0) {
+            listEl.innerHTML = '<div class="text-xs text-gray-400 bg-gray-50 rounded-xl p-4 text-center">ยังไม่มีรายการโอนเงินเข้าบัญชี</div>';
+            return;
+        }
+        listEl.innerHTML = payouts.map(p => {
+            const dateStr = p.paidAt ? new Date(p.paidAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : '-';
+            const slipBtn = p.slipUrl
+                ? `<button type="button" onclick="openPayoutSlipModal('${escapeHtml(p.slipUrl)}')" class="text-[11px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg hover:bg-blue-100 shrink-0">🧾 ดูสลิป</button>`
+                : '';
+            return `
+                <div class="p-3.5 rounded-2xl border border-emerald-100 bg-emerald-50/40 flex items-center justify-between gap-3 text-xs">
+                    <div class="min-w-0">
+                        <div class="font-bold text-gray-900">โอนเข้า ${escapeHtml(p.payoutBankName || 'PromptPay')} (${escapeHtml(p.payoutAccountNumber || '-')})</div>
+                        <div class="text-[11px] text-gray-500 mt-0.5">${escapeHtml(dateStr)}${p.note ? ` • ${escapeHtml(p.note)}` : ''}</div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="font-mono font-black text-emerald-700">+฿${Number(p.amount || 0).toLocaleString()}</span>
+                        ${slipBtn}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    } catch {
+        listEl.innerHTML = '<div class="text-xs text-gray-400 bg-gray-50 rounded-xl p-4 text-center">ไม่สามารถโหลดประวัติการรับเงินได้</div>';
+    }
+}
+
+window.openPayoutSlipModal = function(url) {
+    const modal = document.getElementById('payoutSlipModal');
+    const img = document.getElementById('payoutSlipPreviewImg');
+    if (!modal || !img || !url) return;
+    img.src = url;
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+};
+
+window.closePayoutSlipModal = function() {
+    const modal = document.getElementById('payoutSlipModal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
 };
 
 window.backToDashboardFromProfile = function() {
@@ -455,6 +546,15 @@ window.openEditDevProfileForm = async function() {
         document.getElementById('devBrandName').value = profile.brandName || '';
         document.getElementById('devAddress').value = profile.address || '';
         document.getElementById('devWebsite').value = profile.website || '';
+        const methodEl = document.getElementById('devPayoutMethod');
+        const bankEl = document.getElementById('devPayoutBankName');
+        const accNumEl = document.getElementById('devPayoutAccountNumber');
+        const accNameEl = document.getElementById('devPayoutAccountName');
+        if (methodEl) methodEl.value = profile.payoutMethod === 'bank' ? 'bank' : 'promptpay';
+        if (bankEl && profile.payoutBankName) bankEl.value = profile.payoutBankName;
+        if (accNumEl) accNumEl.value = profile.payoutAccountNumber || '';
+        if (accNameEl) accNameEl.value = profile.payoutAccountName || '';
+        if (typeof window.toggleDevPayoutBankField === 'function') window.toggleDevPayoutBankField();
         const logoInput = document.getElementById('devLogoInput');
         if (logoInput) logoInput.value = '';
 
@@ -590,6 +690,13 @@ async function completeDevRegistration() {
         if (typeRadios[1] && typeRadios[1].checked) accountType = 'องค์กร';
         else if (typeRadios[2] && typeRadios[2].checked) accountType = 'บริษัท';
 
+        const payoutMethod = document.getElementById('devPayoutMethod')?.value === 'bank' ? 'bank' : 'promptpay';
+        const payoutBankName = payoutMethod === 'bank'
+            ? (document.getElementById('devPayoutBankName')?.value || 'บัญชีธนาคาร')
+            : 'PromptPay';
+        const payoutAccountNumber = (document.getElementById('devPayoutAccountNumber')?.value || '').trim();
+        const payoutAccountName = (document.getElementById('devPayoutAccountName')?.value || '').trim();
+
         const devProfile = {
             email: user.email,
             brandName: existingProfile ? existingProfile.brandName : brandName,
@@ -597,6 +704,10 @@ async function completeDevRegistration() {
             address,
             website,
             logoUrl,
+            payoutMethod: payoutAccountNumber ? payoutMethod : (existingProfile?.payoutMethod || ''),
+            payoutBankName: payoutAccountNumber ? payoutBankName : (existingProfile?.payoutBankName || ''),
+            payoutAccountNumber: payoutAccountNumber || (existingProfile?.payoutAccountNumber || ''),
+            payoutAccountName: payoutAccountName || (existingProfile?.payoutAccountName || ''),
             locked: true,
             registeredAt: (existingProfile && existingProfile.registeredAt) || new Date().toISOString()
         };
@@ -1662,7 +1773,10 @@ async function loadDeveloperApps(email) {
                             <div class="text-gray-600">${escapeHtml(rankingSummaryText)}</div>
                         </div>
                         <div class="p-3 rounded-xl border bg-emerald-50/60 border-emerald-100">
-                            <div class="font-bold text-gray-900 mb-1">💰 AI 3: บัญชีรายได้ค่าย</div>
+                            <div class="flex items-center justify-between gap-2 mb-1">
+                                <span class="font-bold text-gray-900">💰 AI 3: บัญชีรายได้ค่าย</span>
+                                <button onclick="openDevProfile()" class="text-[11px] font-bold text-emerald-700 hover:underline">💳 บัญชีรับเงิน &amp; สลิป</button>
+                            </div>
                             <div class="text-emerald-800 font-bold">${escapeHtml(accountingSummaryText)}</div>
                         </div>
                     </div>
@@ -2759,33 +2873,50 @@ function renderThreeAIAgentsPanel(overview, reportsList) {
                 </div>
             </div>
             <div>
-                <div class="text-xs font-bold text-gray-700 mb-2">สรุปงบการเงินแยกตามค่ายผู้สร้าง (${studios.length} ค่าย)</div>
+                <div class="text-xs font-bold text-gray-700 mb-2">สรุปงบการเงิน &amp; โอนจ่ายแยกตามค่ายผู้สร้าง (${studios.length} ค่าย)</div>
                 ${studios.length === 0
                     ? '<div class="text-xs text-gray-400 p-4 rounded-xl bg-gray-50 text-center">ยังไม่มีข้อมูลบัญชี — กดปุ่มสั่ง AI 3 เพื่อคำนวณและสรุปยอดแต่ละค่าย</div>'
-                    : `<div class="overflow-x-auto max-h-64 overflow-y-auto border border-gray-100 rounded-xl">
+                    : `<div class="overflow-x-auto max-h-72 overflow-y-auto border border-gray-100 rounded-xl">
                         <table class="w-full text-left text-xs">
                             <thead class="bg-gray-50 text-gray-500 font-bold border-b border-gray-100">
                                 <tr>
-                                    <th class="p-2.5">ค่ายผู้สร้าง</th>
+                                    <th class="p-2.5">ค่ายผู้สร้าง &amp; บัญชีรับเงิน</th>
                                     <th class="p-2.5">ยอดรวม</th>
                                     <th class="p-2.5">หัก % (10%/5%/IAP)</th>
                                     <th class="p-2.5">จ่ายสุทธิ</th>
-                                    <th class="p-2.5">สถานะ</th>
+                                    <th class="p-2.5">สถานะ / โอนจ่าย</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-gray-100">
-                                ${studios.map(st => {
+                                ${studios.map((st, idx) => {
                                     const feeSum = Number(st.platformFee || 0) + Number(st.promoFee || 0) + Number(st.iapFee || 0);
+                                    const emailKey = String(st.developerEmail || '').trim().toLowerCase();
+                                    const devPayout = (window.adminDevPayoutMap && window.adminDevPayoutMap[emailKey]) || {};
+                                    const accNo = (devPayout.payoutAccountNumber || '').trim();
+                                    const bankTitle = devPayout.payoutMethod === 'bank' ? (devPayout.payoutBankName || 'บัญชีธนาคาร') : 'PromptPay';
+                                    const paidList = (window.adminPayoutHistory || []).filter(p => String(p.developerEmail || '').trim().toLowerCase() === emailKey);
+                                    const alreadyPaidSum = paidList.reduce((s, p) => s + Number(p.amount || 0), 0);
+                                    const accHtml = accNo
+                                        ? `<div class="text-[10px] text-emerald-700 font-semibold mt-0.5">💳 ${escapeHtml(bankTitle)}: <span class="font-mono">${escapeHtml(accNo)}</span> (${escapeHtml(devPayout.payoutAccountName || st.studioName)})</div>`
+                                        : `<div class="text-[10px] text-amber-600 font-semibold mt-0.5">⚠️ ค่ายนี้ยังไม่ผูกบัญชีรับเงิน</div>`;
+                                    const paidSummary = alreadyPaidSum > 0
+                                        ? `<div class="text-[10px] text-blue-600 font-bold mt-0.5">โอนแล้วรวม ฿${alreadyPaidSum.toLocaleString()}</div>`
+                                        : '';
+                                    const canPay = st.payoutStatus === 'approved_for_payout' && Number(st.netPayout || 0) > 0 && accNo;
+                                    const payBtn = canPay
+                                        ? `<button type="button" onclick="openAdminPayoutModalByIndex(${idx})" class="mt-1.5 px-2.5 py-1 bg-emerald-600 text-white text-[10px] font-bold rounded-lg hover:bg-emerald-700 transition-colors whitespace-nowrap">💸 ยืนยันโอน &amp; แนบสลิป</button>`
+                                        : '';
                                     return `
                                     <tr>
                                         <td class="p-2.5">
                                             <div class="font-bold text-gray-900">${escapeHtml(st.studioName)} (${st.appCount} แอป)</div>
                                             <div class="text-[10px] text-gray-500">${escapeHtml(st.breakdownNote)}</div>
+                                            ${accHtml}
                                         </td>
                                         <td class="p-2.5 font-mono">฿${Number(st.grossRevenue || 0).toLocaleString()}</td>
                                         <td class="p-2.5 font-mono text-gray-600">-฿${feeSum.toLocaleString()}</td>
-                                        <td class="p-2.5 font-mono font-bold text-emerald-700">฿${Number(st.netPayout || 0).toLocaleString()}</td>
-                                        <td class="p-2.5">${statusBadge(st.payoutStatus)}</td>
+                                        <td class="p-2.5 font-mono font-bold text-emerald-700">฿${Number(st.netPayout || 0).toLocaleString()}${paidSummary}</td>
+                                        <td class="p-2.5">${statusBadge(st.payoutStatus)}<div>${payBtn}</div></td>
                                     </tr>`;
                                 }).join('')}
                             </tbody>
@@ -2793,6 +2924,32 @@ function renderThreeAIAgentsPanel(overview, reportsList) {
                     </div>`
                 }
             </div>
+            ${Array.isArray(window.adminPayoutHistory) && window.adminPayoutHistory.length > 0 ? `
+                <div class="mt-4 pt-4 border-t border-gray-100">
+                    <div class="text-xs font-bold text-gray-700 mb-2">🧾 ประวัติการโอนจ่ายล่าสุด (${window.adminPayoutHistory.length} รายการ)</div>
+                    <div class="space-y-2 max-h-48 overflow-y-auto">
+                        ${window.adminPayoutHistory.slice(0, 10).map(p => {
+                            const dateStr = p.paidAt ? new Date(p.paidAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '-';
+                            const slipBtn = p.slipUrl
+                                ? `<button type="button" onclick="openPayoutSlipModal('${escapeHtml(p.slipUrl)}')" class="text-[10px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg hover:bg-blue-100">🧾 ดูสลิป</button>`
+                                : '';
+                            return `
+                                <div class="flex items-center justify-between gap-2 text-xs bg-gray-50 px-3 py-2 rounded-xl border border-gray-100">
+                                    <div class="truncate">
+                                        <span class="font-bold text-gray-900">${escapeHtml(p.studioName || p.developerEmail)}</span>
+                                        <span class="text-gray-500 ml-1">• ${escapeHtml(p.payoutBankName)} (${escapeHtml(p.payoutAccountNumber)})</span>
+                                        <span class="text-[10px] text-gray-400 ml-1">${escapeHtml(dateStr)}</span>
+                                    </div>
+                                    <div class="flex items-center gap-2 shrink-0">
+                                        <span class="font-mono font-bold text-emerald-700">฿${Number(p.amount || 0).toLocaleString()}</span>
+                                        ${slipBtn}
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            ` : ''}
         `;
     }
 
@@ -2910,23 +3067,136 @@ window.loadAdminDashboard = async function() {
 
     try {
         const isStatic = isStaticConsoleHost();
-        const [appsRes, aiStatusRes, aiOverviewRes, reportsRes] = await Promise.all([
+        const [appsRes, aiStatusRes, aiOverviewRes, reportsRes, payoutAccRes, payoutsRes] = await Promise.all([
             fetch(`${API_BASE_URL}/api/apps`, { cache: 'no-store' }),
             isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/ai-manager/status`).catch(() => null),
             isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/ai-agents/overview`).catch(() => null),
             isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/reports`).catch(() => null),
+            isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/admin/developer-payout-accounts`).catch(() => null),
+            isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/payouts`).catch(() => null),
         ]);
         if (!appsRes || !appsRes.ok) throw new Error('Failed to load apps');
         window.adminAppsList = await appsRes.json();
         const aiStatus = aiStatusRes && aiStatusRes.ok ? await aiStatusRes.json() : null;
         window.latestAISuiteOverview = aiOverviewRes && aiOverviewRes.ok ? await aiOverviewRes.json() : null;
         window.latestAdminReports = reportsRes && reportsRes.ok ? await reportsRes.json() : [];
+        const payoutAccData = payoutAccRes && payoutAccRes.ok ? await payoutAccRes.json() : null;
+        window.adminDevPayoutMap = (payoutAccData && payoutAccData.accounts) ? payoutAccData.accounts : {};
+        window.adminPayoutHistory = (payoutsRes && payoutsRes.ok) ? await payoutsRes.json() : [];
         renderAIManagerPanel(aiStatus);
         renderThreeAIAgentsPanel(window.latestAISuiteOverview, window.latestAdminReports);
         renderAdminDashboardList();
     } catch (error) {
         console.error('Error loading admin dashboard:', error);
         container.innerHTML = '<div class="text-center py-10 bg-white rounded-2xl border border-gray-200"><p class="text-sm font-bold text-gray-800 mb-1">ไม่สามารถเชื่อมต่อข้อมูลได้</p><p class="text-xs text-gray-500 mb-4">กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง</p><button onclick="loadAdminDashboard()" class="px-5 py-2 bg-slate-900 text-white text-xs font-bold rounded-full cursor-pointer">ลองใหม่อีกครั้ง</button></div>';
+    }
+};
+
+window.openAdminPayoutModalByIndex = function(idx) {
+    const studios = window.latestAISuiteOverview && window.latestAISuiteOverview.accounting && Array.isArray(window.latestAISuiteOverview.accounting.studios)
+        ? window.latestAISuiteOverview.accounting.studios
+        : [];
+    const st = studios[idx];
+    if (!st) return;
+    const emailKey = String(st.developerEmail || '').trim().toLowerCase();
+    const devPayout = (window.adminDevPayoutMap && window.adminDevPayoutMap[emailKey]) || {};
+    const bankTitle = devPayout.payoutMethod === 'bank' ? (devPayout.payoutBankName || 'บัญชีธนาคาร') : 'PromptPay (พร้อมเพย์)';
+    const accNo = devPayout.payoutAccountNumber || '';
+    const accHolder = devPayout.payoutAccountName || st.studioName || '-';
+
+    window.__pendingAdminPayoutTarget = {
+        developerEmail: emailKey,
+        studioName: st.studioName || emailKey,
+        payoutMethod: devPayout.payoutMethod === 'bank' ? 'bank' : 'promptpay',
+        payoutBankName: bankTitle,
+        payoutAccountNumber: accNo,
+        payoutAccountName: accHolder,
+    };
+
+    document.getElementById('adminPayoutStudioName').innerText = st.studioName || '-';
+    document.getElementById('adminPayoutEmail').innerText = emailKey || '-';
+    document.getElementById('adminPayoutBankInfo').innerText = bankTitle;
+    document.getElementById('adminPayoutAccNo').innerText = accNo || 'ยังไม่ระบุ';
+    document.getElementById('adminPayoutAccHolder').innerText = `ชื่อบัญชี: ${accHolder}`;
+    document.getElementById('adminPayoutAmount').value = String(Number(st.netPayout || 0));
+    document.getElementById('adminPayoutNote').value = '';
+    const slipInput = document.getElementById('adminPayoutSlipInput');
+    if (slipInput) slipInput.value = '';
+
+    const modal = document.getElementById('adminPayoutModal');
+    if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    }
+};
+
+window.closeAdminPayoutModal = function() {
+    const modal = document.getElementById('adminPayoutModal');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+    window.__pendingAdminPayoutTarget = null;
+};
+
+window.copyAdminPayoutNumber = function() {
+    const accNo = window.__pendingAdminPayoutTarget && window.__pendingAdminPayoutTarget.payoutAccountNumber;
+    if (!accNo) return;
+    navigator.clipboard.writeText(accNo).then(() => {
+        showToast(`คัดลอกเลข ${accNo} แล้ว`);
+    }).catch(() => {});
+};
+
+window.submitAdminPayoutConfirmation = async function() {
+    const target = window.__pendingAdminPayoutTarget;
+    if (!target) return;
+    const amount = parseFloat(document.getElementById('adminPayoutAmount')?.value || '0');
+    if (!amount || amount <= 0) {
+        showToast('กรุณาระบุจำนวนเงินที่โอนให้ถูกต้อง');
+        return;
+    }
+    const note = (document.getElementById('adminPayoutNote')?.value || '').trim();
+    const slipInput = document.getElementById('adminPayoutSlipInput');
+    const btn = document.getElementById('adminPayoutSubmitBtn');
+    const origText = btn ? btn.innerText : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'กำลังบันทึก...';
+    }
+    try {
+        let slipUrl = '';
+        if (slipInput && slipInput.files && slipInput.files[0]) {
+            showToast('กำลังอัปโหลดสลิปโอนเงิน...');
+            const optSlip = await optimizeImageForUpload(slipInput.files[0], 1080, 1200 * 1024);
+            const uploaded = await uploadToR2(optSlip, null, 3, null);
+            if (uploaded) slipUrl = uploaded;
+        }
+        const adminUser = JSON.parse(localStorage.getItem('shenall_user') || '{}');
+        const res = await fetch(`${API_BASE_URL}/api/payouts/confirm`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                ...target,
+                amount,
+                slipUrl,
+                note,
+                paidBy: adminUser.email || '',
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            throw new Error(data.error || 'บันทึกการโอนจ่ายไม่สำเร็จ');
+        }
+        showToast(`✅ บันทึกโอนเงิน ฿${amount.toLocaleString()} ให้ ${target.studioName} แล้ว`);
+        closeAdminPayoutModal();
+        loadAdminDashboard();
+    } catch (err) {
+        showToast('❌ ' + (err && err.message ? err.message : 'เกิดข้อผิดพลาดในการบันทึก'));
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = origText;
+        }
     }
 };
 

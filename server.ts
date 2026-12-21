@@ -97,6 +97,26 @@ interface DeveloperProfile {
   address?: string;
   website?: string;
   logoUrl?: string | null;
+  payoutMethod?: 'promptpay' | 'bank' | '';
+  payoutBankName?: string;
+  payoutAccountNumber?: string;
+  payoutAccountName?: string;
+}
+
+interface PayoutRecord {
+  id: string;
+  developerEmail: string;
+  studioName: string;
+  amount: number;
+  payoutMethod: 'promptpay' | 'bank';
+  payoutBankName: string;
+  payoutAccountNumber: string;
+  payoutAccountName: string;
+  status: 'paid';
+  slipUrl?: string;
+  note?: string;
+  paidBy: string;
+  paidAt: string;
 }
 
 interface UserProfile {
@@ -1285,6 +1305,7 @@ async function runTreasuryAccountantPipeline(): Promise<TreasuryAccountantSnapsh
 const appsStore: StoreApp[] = [];
 const developersStore = new Map<string, DeveloperProfile>();
 const usersStore = new Map<string, UserProfile>();
+const payoutsStore: PayoutRecord[] = [];
 interface AppReviewItem {
   id: string;
   appId: string;
@@ -1834,6 +1855,15 @@ async function startServer() {
       res.status(400).json({ error: 'Email is required' });
       return;
     }
+    const cleanPayoutMethod =
+      incoming.payoutMethod === 'promptpay' || incoming.payoutMethod === 'bank' ? incoming.payoutMethod : undefined;
+    const cleanPayoutBankName =
+      typeof incoming.payoutBankName === 'string' ? incoming.payoutBankName.trim() : undefined;
+    const cleanPayoutAccountNumber =
+      typeof incoming.payoutAccountNumber === 'string' ? incoming.payoutAccountNumber.trim() : undefined;
+    const cleanPayoutAccountName =
+      typeof incoming.payoutAccountName === 'string' ? incoming.payoutAccountName.trim() : undefined;
+
     if (db) {
       try {
         const docRef = db.collection('developers').doc(email);
@@ -1846,6 +1876,10 @@ async function startServer() {
           address: incoming.address ?? (existing && existing.address) ?? '',
           website: incoming.website ?? (existing && existing.website) ?? '',
           logoUrl: incoming.logoUrl ?? (existing && existing.logoUrl) ?? null,
+          payoutMethod: cleanPayoutMethod ?? ((existing && existing.payoutMethod) as string) ?? '',
+          payoutBankName: cleanPayoutBankName ?? ((existing && existing.payoutBankName) as string) ?? '',
+          payoutAccountNumber: cleanPayoutAccountNumber ?? ((existing && existing.payoutAccountNumber) as string) ?? '',
+          payoutAccountName: cleanPayoutAccountName ?? ((existing && existing.payoutAccountName) as string) ?? '',
           locked: true,
           registeredAt: (existing && existing.registeredAt) || incoming.registeredAt || new Date().toISOString(),
         };
@@ -1869,11 +1903,172 @@ async function startServer() {
       address: incoming.address ?? (existing && existing.address) ?? '',
       website: incoming.website ?? (existing && existing.website) ?? '',
       logoUrl: incoming.logoUrl ?? (existing && existing.logoUrl) ?? null,
+      payoutMethod: (cleanPayoutMethod ?? existing?.payoutMethod ?? '') as DeveloperProfile['payoutMethod'],
+      payoutBankName: cleanPayoutBankName ?? existing?.payoutBankName ?? '',
+      payoutAccountNumber: cleanPayoutAccountNumber ?? existing?.payoutAccountNumber ?? '',
+      payoutAccountName: cleanPayoutAccountName ?? existing?.payoutAccountName ?? '',
       locked: true,
       registeredAt: (existing && existing.registeredAt) || incoming.registeredAt || new Date().toISOString(),
     };
     developersStore.set(email, mergedProfile);
     res.json({ success: true, profile: mergedProfile });
+  });
+
+  // --- Developer Payout Accounts & Disbursement History ---
+  app.get('/api/admin/developer-payout-accounts', async (_req: Request, res: Response) => {
+    const accounts: Record<string, Partial<DeveloperProfile>> = {};
+    if (db) {
+      try {
+        const snap = await db.collection('developers').get();
+        snap.forEach((doc) => {
+          const d = doc.data() as DeveloperProfile;
+          const key = String(d.email || doc.id || '').trim().toLowerCase();
+          if (key) {
+            accounts[key] = {
+              email: key,
+              brandName: d.brandName || '',
+              payoutMethod: d.payoutMethod || '',
+              payoutBankName: d.payoutBankName || '',
+              payoutAccountNumber: d.payoutAccountNumber || '',
+              payoutAccountName: d.payoutAccountName || '',
+            };
+          }
+        });
+        res.json({ accounts });
+        return;
+      } catch (err) {
+        console.error('Firestore GET /api/admin/developer-payout-accounts error:', err);
+        res.status(500).json({ error: 'Failed to load developer payout accounts' });
+        return;
+      }
+    }
+    for (const [k, d] of developersStore.entries()) {
+      const key = String(d.email || k).trim().toLowerCase();
+      accounts[key] = {
+        email: key,
+        brandName: d.brandName || '',
+        payoutMethod: d.payoutMethod || '',
+        payoutBankName: d.payoutBankName || '',
+        payoutAccountNumber: d.payoutAccountNumber || '',
+        payoutAccountName: d.payoutAccountName || '',
+      };
+    }
+    res.json({ accounts });
+  });
+
+  app.get('/api/payouts', async (req: Request, res: Response) => {
+    const emailFilter = String(req.query.email || '').trim().toLowerCase();
+    if (db) {
+      try {
+        const snap = await db.collection('payouts').get();
+        let list: PayoutRecord[] = [];
+        snap.forEach((doc) => {
+          list.push({ id: doc.id, ...(doc.data() as Omit<PayoutRecord, 'id'>) });
+        });
+        if (emailFilter) {
+          list = list.filter((p) => String(p.developerEmail || '').trim().toLowerCase() === emailFilter);
+        }
+        list.sort((a, b) => String(b.paidAt || '').localeCompare(String(a.paidAt || '')));
+        res.json(list);
+        return;
+      } catch (err) {
+        console.error('Firestore GET /api/payouts error:', err);
+        res.status(500).json({ error: 'Failed to load payouts' });
+        return;
+      }
+    }
+    const list = emailFilter
+      ? payoutsStore.filter((p) => String(p.developerEmail || '').trim().toLowerCase() === emailFilter)
+      : [...payoutsStore];
+    list.sort((a, b) => String(b.paidAt || '').localeCompare(String(a.paidAt || '')));
+    res.json(list);
+  });
+
+  app.post('/api/payouts/confirm', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as Partial<PayoutRecord>;
+      const developerEmail = String(body.developerEmail || '').trim().toLowerCase();
+      const studioName = String(body.studioName || '').trim() || 'Shenall Developer';
+      const amount = Math.round(Number(body.amount || 0) * 100) / 100;
+      const adminList = [
+        'zeegodstudio04@gmail.com',
+        ...(process.env.ADMIN_EMAILS || '')
+          .split(',')
+          .map((e) => e.trim().toLowerCase())
+          .filter(Boolean),
+      ];
+      const paidBy = String(body.paidBy || '').trim().toLowerCase();
+      if (!paidBy || !adminList.includes(paidBy)) {
+        res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้นที่สามารถยืนยันการโอนจ่ายได้' });
+        return;
+      }
+      if (!developerEmail || !Number.isFinite(amount) || amount <= 0) {
+        res.status(400).json({ error: 'กรุณาระบุอีเมลค่ายและจำนวนเงินที่มากกว่า 0 บาท' });
+        return;
+      }
+
+      let payoutMethod: 'promptpay' | 'bank' =
+        body.payoutMethod === 'bank' ? 'bank' : 'promptpay';
+      let payoutBankName = String(body.payoutBankName || '').trim();
+      let payoutAccountNumber = String(body.payoutAccountNumber || '').trim();
+      let payoutAccountName = String(body.payoutAccountName || '').trim();
+
+      if (!payoutAccountNumber) {
+        let devData: DeveloperProfile | undefined;
+        if (db) {
+          const devDoc = await db.collection('developers').doc(developerEmail).get();
+          if (devDoc.exists) devData = devDoc.data() as DeveloperProfile;
+        } else {
+          devData = developersStore.get(developerEmail);
+        }
+        if (devData) {
+          payoutMethod = devData.payoutMethod === 'bank' ? 'bank' : 'promptpay';
+          payoutBankName = payoutBankName || devData.payoutBankName || '';
+          payoutAccountNumber = devData.payoutAccountNumber || '';
+          payoutAccountName = payoutAccountName || devData.payoutAccountName || '';
+        }
+      }
+
+      if (!payoutAccountNumber) {
+        res.status(400).json({ error: 'ค่ายนี้ยังไม่ได้ผูกบัญชีรับเงิน (PromptPay / ธนาคาร)' });
+        return;
+      }
+
+      const slipUrl = typeof body.slipUrl === 'string' && body.slipUrl.trim() ? body.slipUrl.trim() : '';
+      const note = typeof body.note === 'string' ? body.note.trim() : '';
+      const paidAt = new Date().toISOString();
+
+      const recordPayload: Omit<PayoutRecord, 'id'> = {
+        developerEmail,
+        studioName,
+        amount,
+        payoutMethod,
+        payoutBankName: payoutMethod === 'promptpay' ? 'PromptPay' : (payoutBankName || 'บัญชีธนาคาร'),
+        payoutAccountNumber,
+        payoutAccountName: payoutAccountName || studioName,
+        status: 'paid',
+        slipUrl,
+        note,
+        paidBy,
+        paidAt,
+      };
+
+      if (db) {
+        const docRef = await db.collection('payouts').add({
+          ...recordPayload,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        res.status(201).json({ success: true, payout: { id: docRef.id, ...recordPayload } });
+        return;
+      }
+
+      const record: PayoutRecord = { id: `pay-${Date.now()}`, ...recordPayload };
+      payoutsStore.unshift(record);
+      res.status(201).json({ success: true, payout: record });
+    } catch (err) {
+      console.error('POST /api/payouts/confirm error:', err);
+      res.status(500).json({ error: 'ไม่สามารถบันทึกการโอนจ่ายได้', details: (err as Error).message });
+    }
   });
 
   // --- VeloID OIDC Public PKCE (S256) & Legacy OAuth ---
