@@ -40,6 +40,7 @@ class MainActivity : AppCompatActivity() {
     private val snackbarHostState = SnackbarHostState()
 
     private var apps by mutableStateOf<List<StoreApp>>(emptyList())
+    private var loadFailed by mutableStateOf(false)
     private var installedPackages by mutableStateOf<Map<String, String>>(emptyMap())
     private var userSession by mutableStateOf<UserSession?>(null)
     private var developerProfile by mutableStateOf<DeveloperProfile?>(null)
@@ -116,6 +117,8 @@ class MainActivity : AppCompatActivity() {
                 ShenallStoreRoot(
                     repository = repository,
                     apps = apps,
+                    loadFailed = loadFailed,
+                    onRetryLoadApps = { syncStoreCatalogSilently() },
                     installedPackages = installedPackages,
                     userSession = userSession,
                     developerProfile = developerProfile,
@@ -189,8 +192,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncStoreCatalogSilently() {
         lifecycleScope.launch {
+            loadFailed = false
             val result = withContext(Dispatchers.IO) { repository.fetchStoreApps() }
-            apps = result.apps
+            if (result.syncStatus == com.shenall.store.model.SyncStatus.LIVE_SYNCED) {
+                apps = result.apps
+                loadFailed = false
+            } else {
+                apps = emptyList()
+                loadFailed = true
+            }
             installedPackages = withContext(Dispatchers.IO) { repository.getInstalledPackagesMap() }
             val currentUser = userSession
             if (currentUser != null && currentUser.provider != "guest") {

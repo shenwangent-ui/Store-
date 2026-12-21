@@ -416,9 +416,7 @@ window.openDevProfile = async function() {
     let appsCount = Array.isArray(window.developerApps) ? window.developerApps.length : 0;
     if (!Array.isArray(window.developerApps)) {
         try {
-            const appsRes = isStaticConsoleHost()
-                ? await fetch('./asset/data/store_catalog.json')
-                : await fetch(`${API_BASE_URL}/api/apps`).catch(() => fetch('./asset/data/store_catalog.json'));
+            const appsRes = await fetch(`${API_BASE_URL}/api/apps`, { cache: 'no-store' });
             if (appsRes && appsRes.ok) {
                 const allApps = await appsRes.json();
                 appsCount = allApps.filter(a => a.developerEmail === user.email).length;
@@ -1576,19 +1574,13 @@ async function loadDeveloperApps(email) {
 
     try {
         const isStatic = isStaticConsoleHost();
-        const [appsRes, aiStatusRes, aiOverviewRes] = isStatic
-            ? [await fetch('./asset/data/store_catalog.json'), null, null]
-            : await Promise.all([
-                fetch(`${API_BASE_URL}/api/apps`).catch(() => fetch('./asset/data/store_catalog.json')),
-                fetch(`${API_BASE_URL}/api/ai-manager/status`).catch(() => null),
-                fetch(`${API_BASE_URL}/api/ai-agents/overview`).catch(() => null),
-            ]);
-        let finalAppsRes = appsRes;
-        if (!finalAppsRes || !finalAppsRes.ok) {
-            finalAppsRes = await fetch('./asset/data/store_catalog.json');
-        }
-        if (!finalAppsRes.ok) throw new Error('Failed to load apps');
-        const allApps = await finalAppsRes.json();
+        const [appsRes, aiStatusRes, aiOverviewRes] = await Promise.all([
+            fetch(`${API_BASE_URL}/api/apps`, { cache: 'no-store' }),
+            isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/ai-manager/status`).catch(() => null),
+            isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/ai-agents/overview`).catch(() => null),
+        ]);
+        if (!appsRes || !appsRes.ok) throw new Error('Failed to load apps');
+        const allApps = await appsRes.json();
         const aiStatus = aiStatusRes && aiStatusRes.ok ? await aiStatusRes.json() : null;
         const aiOverview = aiOverviewRes && aiOverviewRes.ok ? await aiOverviewRes.json() : null;
 
@@ -1783,7 +1775,7 @@ async function loadDeveloperApps(email) {
         });
     } catch (error) {
         console.error('Error loading developer apps:', error);
-        container.innerHTML = '<div class="text-center py-8 text-sm text-red-500">เกิดข้อผิดพลาดในการโหลดข้อมูล</div>';
+        container.innerHTML = `<div class="col-span-full text-center py-10 bg-white rounded-2xl border border-gray-200"><p class="text-sm font-bold text-gray-800 mb-1">ไม่สามารถเชื่อมต่อข้อมูลได้</p><p class="text-xs text-gray-500 mb-4">กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง</p><button onclick="loadDeveloperApps('${escapeHtml(email)}')" class="px-5 py-2 bg-slate-900 text-white text-xs font-bold rounded-full cursor-pointer">ลองใหม่อีกครั้ง</button></div>`;
     }
 }
 
@@ -2918,20 +2910,14 @@ window.loadAdminDashboard = async function() {
 
     try {
         const isStatic = isStaticConsoleHost();
-        const [appsRes, aiStatusRes, aiOverviewRes, reportsRes] = isStatic
-            ? [await fetch('./asset/data/store_catalog.json'), null, null, null]
-            : await Promise.all([
-                fetch(`${API_BASE_URL}/api/apps`).catch(() => fetch('./asset/data/store_catalog.json')),
-                fetch(`${API_BASE_URL}/api/ai-manager/status`).catch(() => null),
-                fetch(`${API_BASE_URL}/api/ai-agents/overview`).catch(() => null),
-                fetch(`${API_BASE_URL}/api/reports`).catch(() => null),
-            ]);
-        let finalAppsRes = appsRes;
-        if (!finalAppsRes || !finalAppsRes.ok) {
-            finalAppsRes = await fetch('./asset/data/store_catalog.json');
-        }
-        if (!finalAppsRes || !finalAppsRes.ok) throw new Error('Failed to load apps');
-        window.adminAppsList = await finalAppsRes.json();
+        const [appsRes, aiStatusRes, aiOverviewRes, reportsRes] = await Promise.all([
+            fetch(`${API_BASE_URL}/api/apps`, { cache: 'no-store' }),
+            isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/ai-manager/status`).catch(() => null),
+            isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/ai-agents/overview`).catch(() => null),
+            isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/reports`).catch(() => null),
+        ]);
+        if (!appsRes || !appsRes.ok) throw new Error('Failed to load apps');
+        window.adminAppsList = await appsRes.json();
         const aiStatus = aiStatusRes && aiStatusRes.ok ? await aiStatusRes.json() : null;
         window.latestAISuiteOverview = aiOverviewRes && aiOverviewRes.ok ? await aiOverviewRes.json() : null;
         window.latestAdminReports = reportsRes && reportsRes.ok ? await reportsRes.json() : [];
@@ -2940,7 +2926,7 @@ window.loadAdminDashboard = async function() {
         renderAdminDashboardList();
     } catch (error) {
         console.error('Error loading admin dashboard:', error);
-        container.innerHTML = '<div class="text-center py-8 text-sm text-red-500">เกิดข้อผิดพลาดในการโหลดข้อมูลจากเซิร์ฟเวอร์</div>';
+        container.innerHTML = '<div class="text-center py-10 bg-white rounded-2xl border border-gray-200"><p class="text-sm font-bold text-gray-800 mb-1">ไม่สามารถเชื่อมต่อข้อมูลได้</p><p class="text-xs text-gray-500 mb-4">กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง</p><button onclick="loadAdminDashboard()" class="px-5 py-2 bg-slate-900 text-white text-xs font-bold rounded-full cursor-pointer">ลองใหม่อีกครั้ง</button></div>';
     }
 };
 

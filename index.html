@@ -157,22 +157,22 @@
                     </div>
                 </div>
 
-                <!-- Shenall Android App Utility Banner (ซ่อนชั่วคราวจนกว่าแอปจะเสร็จสมบูรณ์) -->
-                <section id="shenall-android-client-banner" class="hidden mt-10 rounded-[28px] bg-slate-950 dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 p-6 sm:p-8 text-white shadow-xl overflow-hidden relative">
+                <!-- Shenall Android App Utility Banner -->
+                <section id="shenall-android-client-banner" class="mt-10 rounded-[28px] bg-slate-950 dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 p-6 sm:p-8 text-white shadow-xl overflow-hidden relative">
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-6 relative z-10">
                         <div class="flex items-center gap-4 sm:gap-5">
                             <div class="w-16 h-16 sm:w-20 sm:h-20 squircle overflow-hidden shrink-0 bg-emerald-600">
                                 <img src="/src/assets/images/shenall_app_showcase_1797489204105.jpg" alt="Shenall Store APK" referrerpolicy="no-referrer" onerror="this.style.display='none'" class="w-full h-full object-cover">
                             </div>
                             <div>
-                                <div class="text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1">SHENALL ANDROID CLIENT</div>
+                                <div id="shenall-apk-meta" class="text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1">SHENALL ANDROID CLIENT</div>
                                 <h3 class="text-lg sm:text-xl font-extrabold tracking-tight text-white">ติดตั้งแอป Shenall Store บนมือถือ</h3>
-                                <p class="text-xs sm:text-sm text-zinc-400 mt-1">อัปเดตไวกว่าด้วย Delta Patch และจัดการไฟล์ติดตั้ง OBB อัตโนมัติ</p>
+                                <p class="text-xs sm:text-sm text-zinc-400 mt-1">บิวต์อัตโนมัติพร้อมติดตั้งเวอร์ชันล่าสุด (Universal APK)</p>
                             </div>
                         </div>
-                        <button type="button" onclick="startDownloadFlow('Shenall Store', '15 MB')" class="btn-primary text-white font-bold h-12 px-7 rounded-full text-sm shrink-0 shadow-lg shadow-emerald-950/50 cursor-pointer whitespace-nowrap">
-                            ดาวน์โหลด APK (15 MB)
-                        </button>
+                        <a id="shenall-apk-download-btn" href="/api/mobile-app/download" download="ShenallStore-release.apk" class="inline-flex items-center justify-center btn-primary text-white font-bold h-12 px-7 rounded-full text-sm shrink-0 shadow-lg shadow-emerald-950/50 cursor-pointer whitespace-nowrap">
+                            ดาวน์โหลด APK ล่าสุด
+                        </a>
                     </div>
                 </section>
 
@@ -667,31 +667,51 @@
             return host.endsWith('.github.io') || host === 'shenweb.swplayer.online';
         }
 
+        async function hydrateStoreApkBanner() {
+            const btn = document.getElementById('shenall-apk-download-btn');
+            const metaEl = document.getElementById('shenall-apk-meta');
+            if (!btn) return;
+            const apiBase = getShenallApiBase();
+            const isStatic = isShenallStaticHost();
+            const metaUrl = isStatic ? './downloads/latest.json' : `${apiBase}/api/mobile-app/latest`;
+            try {
+                const res = await fetch(metaUrl, { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (data && (data.available || data.url)) {
+                    btn.href = isStatic ? (data.url || './downloads/ShenallStore-release.apk') : `${apiBase}/api/mobile-app/download`;
+                    const sizePart = data.sizeMb ? ` (${data.sizeMb} MB)` : '';
+                    btn.textContent = `ดาวน์โหลด APK${sizePart}`;
+                    if (metaEl && data.versionName) {
+                        metaEl.textContent = `SHENALL ANDROID CLIENT · v${data.versionName}`;
+                    }
+                }
+            } catch {
+                // Keep default download link ready
+            }
+        }
+
         async function fetchAppsFromFirestore() {
             const container = document.getElementById('dynamic-apps-container');
             if (!container) return;
 
+            hydrateStoreApkBanner();
             const apiBase = getShenallApiBase();
-            const sources = isShenallStaticHost()
-                ? ['./asset/data/store_catalog.json']
-                : [`${apiBase}/api/apps`, './asset/data/store_catalog.json'];
-
             let loadedApps = null;
-            for (const src of sources) {
-                try {
-                    const response = await fetch(src, { cache: 'no-store' });
-                    if (!response.ok) continue;
+            try {
+                const response = await fetch(`${apiBase}/api/apps`, { cache: 'no-store' });
+                if (response.ok) {
                     const ct = (response.headers.get('content-type') || '').toLowerCase();
-                    if (!ct.includes('application/json') && !src.endsWith('.json')) continue;
-                    const data = await response.json();
-                    if (Array.isArray(data)) {
-                        loadedApps = data;
-                        window.__shenallStaticHost = src.endsWith('.json');
-                        break;
+                    if (ct.includes('application/json')) {
+                        const data = await response.json();
+                        if (Array.isArray(data)) {
+                            loadedApps = data;
+                            window.__shenallStaticHost = false;
+                        }
                     }
-                } catch {
-                    // Try next catalog source
                 }
+            } catch {
+                loadedApps = null;
             }
 
             if (loadedApps !== null) {
@@ -705,8 +725,8 @@
             container.innerHTML = `
                 <div class="rounded-3xl shenall-surface p-8 text-center">
                     <p class="text-sm font-bold text-slate-800 dark:text-zinc-100 mb-1">ไม่สามารถเชื่อมต่อข้อมูลสโตร์ได้</p>
-                    <p class="text-xs text-slate-500 dark:text-zinc-400 mb-4">กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่อีกครั้ง</p>
-                    <button type="button" onclick="fetchAppsFromFirestore()" class="h-10 px-5 rounded-full bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-xs font-bold cursor-pointer">ลองโหลดใหม่</button>
+                    <p class="text-xs text-slate-500 dark:text-zinc-400 mb-4">กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง</p>
+                    <button type="button" onclick="fetchAppsFromFirestore()" class="h-10 px-5 rounded-full bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-xs font-bold cursor-pointer">ลองใหม่อีกครั้ง</button>
                 </div>`;
         }
 

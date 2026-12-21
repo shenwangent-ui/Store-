@@ -107,7 +107,10 @@ data class UiStrings(
     val dlInstallNow: String,
     val dlBgHint: String,
     val dlContinueBg: String,
-    val dlCancel: String
+    val dlCancel: String,
+    val loadFailedTitle: String,
+    val loadFailedDesc: String,
+    val retryNow: String
 )
 
 private val ThaiStrings = UiStrings(
@@ -215,7 +218,10 @@ private val ThaiStrings = UiStrings(
     dlInstallNow = "ดำเนินการติดตั้ง",
     dlBgHint = "กำลังดาวน์โหลดต่อแม้สลับแอปหรือพับหน้าต่าง",
     dlContinueBg = "ดาวน์โหลดต่อในพื้นหลัง",
-    dlCancel = "ยกเลิกการดาวน์โหลด"
+    dlCancel = "ยกเลิกการดาวน์โหลด",
+    loadFailedTitle = "ไม่สามารถเชื่อมต่อได้",
+    loadFailedDesc = "กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง",
+    retryNow = "ลองใหม่อีกครั้ง"
 )
 
 private val EnglishStrings = UiStrings(
@@ -323,7 +329,10 @@ private val EnglishStrings = UiStrings(
     dlInstallNow = "Install Now",
     dlBgHint = "Downloads continue even if you switch apps",
     dlContinueBg = "Continue in Background",
-    dlCancel = "Cancel Download"
+    dlCancel = "Cancel Download",
+    loadFailedTitle = "Unable to connect",
+    loadFailedDesc = "Please check your internet connection and try again",
+    retryNow = "Try Again"
 )
 
 private val ChineseStrings = UiStrings(
@@ -431,7 +440,10 @@ private val ChineseStrings = UiStrings(
     dlInstallNow = "立即安装",
     dlBgHint = "切换应用或最小化窗口后仍会继续下载",
     dlContinueBg = "在后台继续下载",
-    dlCancel = "取消下载"
+    dlCancel = "取消下载",
+    loadFailedTitle = "无法连接服务器",
+    loadFailedDesc = "请检查网络连接后重试",
+    retryNow = "重试"
 )
 
 fun stringsForLanguage(lang: String): UiStrings = when (lang.lowercase()) {

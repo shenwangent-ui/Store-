@@ -147,7 +147,7 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT && process.env.FIREBASE_SERVICE_ACCOUNT
     db = null;
   }
 } else {
-  console.warn('⚠️ FIREBASE_SERVICE_ACCOUNT is missing — serving fallback asset/data/store_catalog.json instead of live Firestore!');
+  console.warn('⚠️ FIREBASE_SERVICE_ACCOUNT is missing — Firestore is unavailable.');
 }
 
 // --- Optional Real Cloudflare R2 (S3) ---
@@ -1282,21 +1282,7 @@ async function runTreasuryAccountantPipeline(): Promise<TreasuryAccountantSnapsh
   return treasurySnapshot;
 }
 
-function loadFallbackCatalogApps(): StoreApp[] {
-  try {
-    const catalogPath = path.join(__dirname, 'asset', 'data', 'store_catalog.json');
-    if (!fs.existsSync(catalogPath)) return [];
-    const parsed = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
-    return Array.isArray(parsed) ? (parsed as StoreApp[]) : [];
-  } catch (err) {
-    console.warn('Could not load fallback store_catalog.json:', (err as Error).message);
-    return [];
-  }
-}
-
-const seedApps: StoreApp[] = loadFallbackCatalogApps();
-
-const appsStore: StoreApp[] = [...seedApps];
+const appsStore: StoreApp[] = [];
 const developersStore = new Map<string, DeveloperProfile>();
 const usersStore = new Map<string, UserProfile>();
 interface AppReviewItem {
@@ -1611,7 +1597,7 @@ async function startServer() {
         return;
       }
     }
-    res.json(appsStore.map((a) => repairAppMediaUrls(a as unknown as Record<string, unknown>)));
+    res.status(503).json({ error: 'ไม่สามารถเชื่อมต่อข้อมูลสโตร์ได้ กรุณาลองใหม่อีกครั้ง' });
   });
 
   app.post('/api/apps', async (req: Request, res: Response) => {
@@ -2985,6 +2971,46 @@ async function startServer() {
     walk(baseDir, '');
     return out;
   }
+
+  app.get('/api/mobile-app/latest', (_req: Request, res: Response) => {
+    const apkPath = path.join(__dirname, 'downloads', 'ShenallStore-release.apk');
+    const metaPath = path.join(__dirname, 'downloads', 'latest.json');
+    if (!fs.existsSync(apkPath)) {
+      res.status(404).json({ available: false, error: 'ยังไม่มีไฟล์ APK ที่บิวต์ล่าสุด' });
+      return;
+    }
+    const stat = fs.statSync(apkPath);
+    let meta: Record<string, unknown> = {};
+    if (fs.existsSync(metaPath)) {
+      try {
+        meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Record<string, unknown>;
+      } catch {
+        meta = {};
+      }
+    }
+    res.json({
+      available: true,
+      url: '/api/mobile-app/download',
+      filename: 'ShenallStore-release.apk',
+      sizeBytes: stat.size,
+      sizeMb: (stat.size / (1024 * 1024)).toFixed(1),
+      versionName: meta.versionName || '',
+      versionCode: meta.versionCode || '',
+      builtAt: meta.builtAt || stat.mtime.toISOString(),
+    });
+  });
+
+  app.get('/api/mobile-app/download', (_req: Request, res: Response) => {
+    const apkPath = path.join(__dirname, 'downloads', 'ShenallStore-release.apk');
+    if (!fs.existsSync(apkPath)) {
+      res.status(404).json({ error: 'ยังไม่มีไฟล์ APK พร้อมดาวน์โหลด กรุณารอ GitHub Actions บิวต์เสร็จก่อน' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="ShenallStore-release.apk"');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(apkPath);
+  });
 
   app.get('/api/mobile-app/source.zip', (_req: Request, res: Response) => {
     try {

@@ -7,6 +7,9 @@ on:
       - 'android-app/**'
       - '.github/workflows/build-android-apk.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -34,9 +37,38 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon
 
-      - name: Upload ShenallStore-release.apk
+      - name: Upload ShenallStore-release.apk artifact
         uses: actions/upload-artifact@v4
         with:
           name: ShenallStore-release.apk
           path: android-app/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      - name: Publish latest APK directly to website downloads/
+        run: |
+          mkdir -p downloads
+          cp android-app/app/build/outputs/apk/release/app-release.apk downloads/ShenallStore-release.apk
+          VERSION_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' android-app/app/build.gradle.kts | head -n1 | cut -d'"' -f2)
+          VERSION_CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' android-app/app/build.gradle.kts | head -n1 | grep -oE '[0-9]+')
+          SIZE_BYTES=$(wc -c < downloads/ShenallStore-release.apk | tr -d ' ')
+          SIZE_MB=$(awk "BEGIN {printf \"%.1f\", ${SIZE_BYTES}/1048576}")
+          BUILT_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          cat <<EOF > downloads/latest.json
+          {
+            "available": true,
+            "filename": "ShenallStore-release.apk",
+            "url": "/downloads/ShenallStore-release.apk",
+            "versionName": "${VERSION_NAME}",
+            "versionCode": ${VERSION_CODE:-0},
+            "sizeBytes": ${SIZE_BYTES},
+            "sizeMb": "${SIZE_MB}",
+            "builtAt": "${BUILT_AT}"
+          }
+          EOF
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add downloads/ShenallStore-release.apk downloads/latest.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): publish ShenallStore-release.apk v${VERSION_NAME}"
+            git push
+          fi

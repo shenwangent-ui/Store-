@@ -211,34 +211,13 @@ class StoreRepository(private val context: Context) {
     }
 
     fun fetchStoreApps(): FetchAppsResult {
-        val candidates = listOf(
-            "$activeBaseUrl/api/apps",
-            "$activeBaseUrl/asset/data/store_catalog.json"
-        )
-        for (endpoint in candidates) {
-            val res = executeHttp(endpoint)
-            if (res.code == 200 && res.body.trimStart().startsWith("[")) {
-                val parsed = parseAppsJson(res.body)
-                if (parsed.isNotEmpty()) {
-                    prefs.edit().putString(KEY_CACHED_APPS, res.body).apply()
-                    return FetchAppsResult(parsed, SyncStatus.LIVE_SYNCED, activeBaseUrl)
-                }
-            }
+        prefs.edit().remove(KEY_CACHED_APPS).apply()
+        val res = executeHttp("$activeBaseUrl/api/apps")
+        if (res.code == 200 && res.body.trimStart().startsWith("[")) {
+            val parsed = parseAppsJson(res.body)
+            return FetchAppsResult(parsed, SyncStatus.LIVE_SYNCED, activeBaseUrl)
         }
-
-        val cachedRaw = prefs.getString(KEY_CACHED_APPS, null)
-        val cachedApps = if (!cachedRaw.isNullOrBlank()) parseAppsJson(cachedRaw) else emptyList()
-        val fallbackApps = cachedApps.ifEmpty { loadBundledSeedApps() }
-        return FetchAppsResult(fallbackApps, SyncStatus.OFFLINE_CACHE, activeBaseUrl)
-    }
-
-    private fun loadBundledSeedApps(): List<StoreApp> {
-        return try {
-            val raw = context.assets.open("store_seed.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            parseAppsJson(raw)
-        } catch (_: Exception) {
-            emptyList()
-        }
+        return FetchAppsResult(emptyList(), SyncStatus.OFFLINE_CACHE, activeBaseUrl)
     }
 
     private fun parseAppsJson(raw: String): List<StoreApp> {

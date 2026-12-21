@@ -34,7 +34,7 @@ export default defineConfig(() => {
                 fs.cpSync(srcFile, path.resolve(distDir, file), {force: true});
               }
             }
-            for (const dir of ['asset', 'simulator', 'auth']) {
+            for (const dir of ['asset', 'simulator', 'auth', 'downloads']) {
               const srcDir = path.resolve(rootDir, dir);
               if (fs.existsSync(srcDir)) {
                 fs.cpSync(srcDir, path.resolve(distDir, dir), {recursive: true, force: true});

@@ -112,6 +112,8 @@ import java.io.File
 fun ShenallStoreRoot(
     repository: StoreRepository,
     apps: List<StoreApp>,
+    loadFailed: Boolean,
+    onRetryLoadApps: () -> Unit,
     installedPackages: Map<String, String>,
     userSession: UserSession?,
     developerProfile: DeveloperProfile?,
@@ -207,6 +209,8 @@ fun ShenallStoreRoot(
                     MainTab.DISCOVER -> DiscoverScreen(
                         repository = repository,
                         apps = apps,
+                        loadFailed = loadFailed,
+                        onRetryLoadApps = onRetryLoadApps,
                         selectedCategory = selectedCategory,
                         installedPackages = installedPackages,
                         onSelectCategory = { selectedCategory = it },
@@ -499,6 +503,8 @@ private fun DockTabItem(
 private fun DiscoverScreen(
     repository: StoreRepository,
     apps: List<StoreApp>,
+    loadFailed: Boolean,
+    onRetryLoadApps: () -> Unit,
     selectedCategory: String,
     installedPackages: Map<String, String>,
     onSelectCategory: (String) -> Unit,
@@ -673,7 +679,43 @@ private fun DiscoverScreen(
             }
         }
 
-        if (selectedCategory == "all") {
+        if (loadFailed && apps.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = s.loadFailedTitle,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = s.loadFailedDesc,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Button(
+                            onClick = onRetryLoadApps,
+                            shape = RoundedCornerShape(99.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ShenallColors.EmeraldPrimary)
+                        ) {
+                            Text(s.retryNow, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        } else if (selectedCategory == "all") {
             // Trending Section
             item {
                 Column {
