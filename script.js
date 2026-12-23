@@ -2,6 +2,68 @@ const CHATCHAT_CLIENT_ID = "9c45f09626924ffc387e39a56c901fd9";
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 
 window.appDatabase = window.appDatabase || []; // 🌟 เก็บข้อมูลแอปที่โหลดมาจาก Firebase
+window.userPurchases = window.userPurchases || [];
+window.shenallPaymentConfig = window.shenallPaymentConfig || null;
+
+function isPaidApp(app) {
+    if (!app) return false;
+    const price = Number(app.price || 0);
+    return app.priceType === 'paid' && Number.isFinite(price) && price > 0;
+}
+
+function formatBaht(price, forceDecimals = false) {
+    const num = Number(price || 0);
+    if (!Number.isFinite(num) || num <= 0) return 'ฟรี';
+    const hasFraction = !Number.isInteger(num);
+    if (forceDecimals || hasFraction) {
+        return '฿' + num.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    return '฿' + num.toLocaleString('th-TH', { maximumFractionDigits: 0 });
+}
+
+function isAppPurchased(app) {
+    if (!app) return false;
+    if (!isPaidApp(app)) return true;
+    if (app.isPurchased === true) return true;
+    const list = Array.isArray(window.userPurchases) ? window.userPurchases : [];
+    const appId = String(app.id || '').trim();
+    const pkg = String(app.package || '').trim();
+    return list.some(
+        p => p && p.status === 'paid' && ((appId && p.appId === appId) || (pkg && p.packageName === pkg))
+    );
+}
+
+function isAppPendingVerification(app) {
+    if (!app || !isPaidApp(app)) return false;
+    if (isAppPurchased(app)) return false;
+    const list = Array.isArray(window.userPurchases) ? window.userPurchases : [];
+    const appId = String(app.id || '').trim();
+    const pkg = String(app.package || '').trim();
+    return list.some(
+        p => p && p.status === 'pending_verification' && ((appId && p.appId === appId) || (pkg && p.packageName === pkg))
+    );
+}
+
+function getAppCtaLabel(app, installedApp) {
+    const t = getI18n();
+    if (installedApp) {
+        return (app.version && installedApp.version && app.version !== installedApp.version) ? t.cta_update : t.cta_open;
+    }
+    if (isPaidApp(app) && !isAppPurchased(app)) {
+        if (isAppPendingVerification(app)) return 'รอตรวจสลิป';
+        return formatBaht(app.price);
+    }
+    return t.cta_get;
+}
+
+async function refreshUserPurchasesAndCatalog() {
+    if (typeof fetchAppsFromFirestore === 'function') {
+        await fetchAppsFromFirestore();
+    }
+    if (currentApp && currentApp.title && viewAppDetail && !viewAppDetail.classList.contains('hidden')) {
+        openAppDetail(currentApp.title, null, null, null, null, null, null, true);
+    }
+}
 
 function escapeHtml(value) {
     if (value === null || value === undefined) return '';
@@ -100,6 +162,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     loadSettings(); // โหลดการตั้งค่าเมื่อเปิดแอป
     const urlParams = new URLSearchParams(window.location.search);
     const appId = urlParams.get('id'); // 🌟 รองรับ Deep link เข้าหน้าแอปตรงๆ
+    const autoCheckout = urlParams.get('checkout') === '1';
 
     if (window.VeloIDAuth) {
         const veloidOutcome = await window.VeloIDAuth.handleRedirectFallback();
@@ -123,7 +186,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     } else {
         checkUserLoginState();
         if (appId) {
-            checkAndOpenSharedApp(appId);
+            checkAndOpenSharedApp(appId, autoCheckout);
         }
     }
 });
@@ -137,15 +200,20 @@ function generateAppId(app) {
 }
 
 // 🌟 ฟังก์ชันสำหรับตรวจสอบและเปิดแอปจาก URL (รอให้ฐานข้อมูลโหลดเสร็จก่อน)
-function checkAndOpenSharedApp(appId) {
+function checkAndOpenSharedApp(appId, autoCheckout = false) {
     let attempts = 0;
     const interval = setInterval(() => {
         if (window.appDatabase && window.appDatabase.length > 0) {
             clearInterval(interval);
             // ค้นหาแอปจาก Package Name, ID, หรือชื่อแอป
-            const app = window.appDatabase.find(a => a.package === appId || a.id === appId || a.name === appId);
+            const app = window.appDatabase.find(a => a.package === appId || a.id === appId || a.name === appId || generateAppId(a) === appId);
             if (app) {
                 openAppDetail(app.name, null, null, null, null, null, null, true); // เปิดแอปโดยไม่ pushState ซ้ำ
+                if (autoCheckout && isPaidApp(app) && !isAppPurchased(app)) {
+                    setTimeout(() => {
+                        startDownloadFlow();
+                    }, 350);
+                }
             } else {
                 showToast('ไม่พบแอปพลิเคชันที่คุณค้นหา');
             }
@@ -182,6 +250,7 @@ window.loginWithVeloID = function() {
         onSuccess: (user) => {
             showToast('ยินดีต้อนรับ ' + (user.name || 'VeloID User'));
             checkUserLoginState();
+            refreshUserPurchasesAndCatalog();
         },
         onError: (err) => {
             console.warn('VeloID login notice:', err && err.message ? err.message : err);
@@ -398,8 +467,10 @@ async function loadStoreDeveloperProfileSection(user) {
 
 function logoutUser() {
     localStorage.removeItem('shenall_user');
+    window.userPurchases = [];
     showToast('ออกจากระบบเรียบร้อยแล้ว');
     checkUserLoginState();
+    refreshUserPurchasesAndCatalog();
     showHomePage();
 }
 
@@ -514,6 +585,9 @@ function handleSearch(query) {
             ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
             : fallbackEmoji;
         const jsName = (app.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+        const inst = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
+        const searchCtaLabel = getAppCtaLabel(app, inst);
 
         row.innerHTML = `
             <div class="w-12 h-12 ${iconBgClass} squircle flex items-center justify-center overflow-hidden text-white text-xl shrink-0">${displayIcon}</div>
@@ -521,8 +595,8 @@ function handleSearch(query) {
                 <div class="font-bold text-slate-950 dark:text-white text-sm truncate">${escapeHtml(app.name || 'Unknown')}</div>
                 <div class="text-xs text-slate-500 dark:text-zinc-400 truncate">${escapeHtml(app.developer || 'Unknown')} · ${escapeHtml(app.size || '0 MB')} · ★ ${escapeHtml(app.rating || '0.0')}</div>
             </div>
-            <button type="button" onclick="event.stopPropagation(); toggleMobileSearchOverlay(); quickInstallFromCard('${jsName}')" class="h-8 px-4 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors shrink-0 cursor-pointer">
-                รับ
+            <button type="button" onclick="event.stopPropagation(); toggleMobileSearchOverlay(); quickInstallFromCard('${jsName}')" class="h-8 px-4 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors shrink-0 cursor-pointer whitespace-nowrap">
+                ${escapeHtml(searchCtaLabel)}
             </button>
         `;
         list.appendChild(row);
@@ -654,7 +728,11 @@ function hydrateHeroSpotlight() {
     }
     if (installBtn) {
         installBtn.classList.remove('hidden');
-        installBtn.textContent = `รับเลย (${featured.size || 'APK'})`;
+        if (isPaidApp(featured) && !isAppPurchased(featured)) {
+            installBtn.textContent = `ซื้อ ${formatBaht(featured.price)}`;
+        } else {
+            installBtn.textContent = `รับเลย (${featured.size || 'APK'})`;
+        }
     }
 }
 
@@ -681,6 +759,7 @@ function quickInstallFromCard(appName) {
         id: app.id || '',
         title: app.name,
         name: app.name,
+        developer: app.developer || 'Shenall Developer',
         package: app.package || '',
         icon: app.iconUrl || app.icon || '📱',
         iconUrl: app.iconUrl || '',
@@ -689,6 +768,9 @@ function quickInstallFromCard(appName) {
         apkUrl: downloadUrl,
         downloads: app.downloads || null,
         patch: app.patch || null,
+        priceType: app.priceType || 'free',
+        price: Number(app.price || 0),
+        isPurchased: isAppPurchased(app),
         isUpdateMode: isUpdate,
         isInstalled: isInstalled,
         version: app.version || '1.0.0',
@@ -742,13 +824,9 @@ function createAppCardHtml(app, extraClass = '') {
         ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
         : fallbackEmoji;
 
-    const t = getI18n();
     const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
     const inst = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
-    let ctaLabel = t.cta_get;
-    if (inst) {
-        ctaLabel = (app.version && inst.version && app.version !== inst.version) ? t.cta_update : t.cta_open;
-    }
+    const ctaLabel = getAppCtaLabel(app, inst);
 
     return `
         <div onclick="openAppDetail('${jsName}')" class="rounded-[24px] shenall-surface p-3.5 sm:p-4 flex items-center gap-3.5 shenall-press cursor-pointer hover:border-emerald-500/35 ${extraClass}">
@@ -760,8 +838,8 @@ function createAppCardHtml(app, extraClass = '') {
                 <p class="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">${safeDev}</p>
                 <div class="text-[11px] font-semibold text-slate-400 dark:text-zinc-500 mt-1 tabular-nums">${safeSize} · ★ ${safeRating}</div>
             </div>
-            <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="h-8 px-4 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors shrink-0 cursor-pointer whitespace-nowrap">
-                ${ctaLabel}
+            <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="h-8 px-4 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors shrink-0 cursor-pointer whitespace-nowrap tabular-nums">
+                ${escapeHtml(ctaLabel)}
             </button>
         </div>
     `;
@@ -778,7 +856,9 @@ function createNewReleaseCardHtml(app) {
     const displayIcon = isImageSrc(app.iconUrl)
         ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
         : fallbackEmoji;
-    const t = getI18n();
+    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    const inst = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
+    const ctaLabel = getAppCtaLabel(app, inst);
 
     return `
         <div onclick="openAppDetail('${jsName}')" class="w-40 sm:w-44 shrink-0 snap-start rounded-[24px] shenall-surface p-4 flex flex-col items-center text-center shenall-press cursor-pointer hover:border-emerald-500/35">
@@ -788,8 +868,8 @@ function createNewReleaseCardHtml(app) {
             <h4 class="font-bold text-slate-950 dark:text-white text-sm truncate w-full">${safeName}</h4>
             <p class="text-xs text-slate-500 dark:text-zinc-400 truncate w-full mt-0.5">${safeDev}</p>
             <div class="text-[11px] font-semibold text-slate-400 dark:text-zinc-500 mt-1.5 mb-3 tabular-nums">${safeSize} · ★ ${safeRating}</div>
-            <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="w-full h-8 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors cursor-pointer">
-                ${t.cta_get}
+            <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="w-full h-8 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors cursor-pointer tabular-nums">
+                ${escapeHtml(ctaLabel)}
             </button>
         </div>
     `;
@@ -807,7 +887,9 @@ function createTopAppCardHtml(app, rank) {
         ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
         : fallbackEmoji;
     const rankStr = String(rank).padStart(2, '0');
-    const t = getI18n();
+    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    const inst = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
+    const ctaLabel = getAppCtaLabel(app, inst);
 
     return `
         <div onclick="openAppDetail('${jsName}')" class="flex items-center gap-3.5 px-4 py-3.5 hover:bg-slate-50/80 dark:hover:bg-white/[0.03] cursor-pointer transition-colors">
@@ -819,8 +901,8 @@ function createTopAppCardHtml(app, rank) {
                 <h4 class="font-bold text-slate-950 dark:text-white text-sm truncate">${safeName}</h4>
                 <p class="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">${safeDev} · ${safeSize} · ★ ${safeRating}</p>
             </div>
-            <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="h-8 px-4 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors shrink-0 cursor-pointer">
-                ${t.cta_get}
+            <button type="button" onclick="event.stopPropagation(); quickInstallFromCard('${jsName}')" class="h-8 px-4 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-400 text-xs font-bold transition-colors shrink-0 cursor-pointer tabular-nums">
+                ${escapeHtml(ctaLabel)}
             </button>
         </div>
     `;
@@ -1690,10 +1772,14 @@ function openAppDetail(title, fallbackIcon, fallbackSize, fallbackDev, fallbackD
         }
     }
 
+    const owned = isAppPurchased(app);
+    const paid = isPaidApp(app);
+
     currentApp = {
         id: app.id || '',
         title: titleText,
         name: titleText,
+        developer: devText,
         package: app.package || '',
         icon: iconSrc,
         iconUrl: app.iconUrl || '',
@@ -1702,6 +1788,9 @@ function openAppDetail(title, fallbackIcon, fallbackSize, fallbackDev, fallbackD
         apkUrl: downloadUrl,
         downloads: app.downloads || null,
         patch: app.patch || null,
+        priceType: app.priceType || 'free',
+        price: Number(app.price || 0),
+        isPurchased: owned,
         isUpdateMode: isUpdate,
         isInstalled: isInstalled,
         version: app.version || '1.0.0',
@@ -1754,6 +1843,17 @@ function openAppDetail(title, fallbackIcon, fallbackSize, fallbackDev, fallbackD
     } else if (isInstalled) {
         btnText.innerText = tDetail.detail_open;
         btnSize.innerText = tDetail.detail_installed_sub;
+    } else if (paid && !owned) {
+        if (isAppPendingVerification(app)) {
+            btnText.innerText = `รอตรวจสลิป · ${formatBaht(app.price, true)}`;
+            btnSize.innerText = `แตะเพื่อดูสถานะหรืออัปโหลดสลิปใหม่`;
+        } else {
+            btnText.innerText = `ซื้อ · ${formatBaht(app.price, true)}`;
+            btnSize.innerText = `สแกนจ่าย PromptPay · APK ${downloadSize}`;
+        }
+    } else if (paid && owned) {
+        btnText.innerText = tDetail.detail_install;
+        btnSize.innerText = `ซื้อแล้ว · APK · ${downloadSize}`;
     } else {
         btnText.innerText = tDetail.detail_install;
         btnSize.innerText = `APK · ${downloadSize}`;
@@ -2296,7 +2396,7 @@ window.installBgDownload = function(id) { ShenallBgDownloader.install(id); };
 window.openModalForBgTask = function(id) { ShenallBgDownloader.openModalForTask(id); };
 window.clearCompletedBgDownloads = function() { ShenallBgDownloader.clearCompleted(); };
 
-function startDownloadFlow(titleOverride = null, sizeOverride = null) {
+async function startDownloadFlow(titleOverride = null, sizeOverride = null) {
     const userStr = localStorage.getItem('shenall_user');
     if (!userStr) {
         showMobileAlert('แจ้งเตือน', 'กรุณาเข้าสู่ระบบก่อนทำการดาวน์โหลดและติดตั้งแอปพลิเคชัน');
@@ -2304,11 +2404,30 @@ function startDownloadFlow(titleOverride = null, sizeOverride = null) {
         return;
     }
 
+    let parsedUser = null;
+    try { parsedUser = JSON.parse(userStr); } catch {}
+    const buyerEmail = parsedUser && !parsedUser.isGuest && parsedUser.email && parsedUser.email !== 'guest@shenall.store'
+        ? String(parsedUser.email).trim().toLowerCase()
+        : '';
+
     if (currentApp.isInstalled && !currentApp.isUpdateMode && !titleOverride) {
         if (ShenallBridge.isAndroidApp() && currentApp.package && ShenallBridge.launchApp(currentApp.package)) {
             return;
         }
         showToast('เปิดแอปพลิเคชัน ' + currentApp.title + '...');
+        return;
+    }
+
+    if (isPaidApp(currentApp) && !isAppPurchased(currentApp) && !currentApp.isInstalled) {
+        if (!buyerEmail) {
+            showMobileAlert(
+                'ต้องเข้าสู่ระบบ VeloID ก่อนซื้อแอป',
+                `แอป ${currentApp.title} มีราคา ${formatBaht(currentApp.price, true)} กรุณาเข้าสู่ระบบด้วย VeloID (ไม่ใช่ผู้เยี่ยมชม) เพื่อชำระเงินและเก็บสิทธิ์การเป็นเจ้าของ`
+            );
+            showProfilePage();
+            return;
+        }
+        openPromptPayCheckout(currentApp);
         return;
     }
 
@@ -2328,14 +2447,369 @@ function startDownloadFlow(titleOverride = null, sizeOverride = null) {
         isDelta = true;
     }
 
+    if (isPaidApp(currentApp) && (!finalUrl || finalUrl.startsWith('#'))) {
+        try {
+            const targetKey = encodeURIComponent(currentApp.id || currentApp.package || currentApp.title);
+            const authRes = await fetch(
+                `${getStoreApiBase()}/api/apps/${targetKey}/download-url?email=${encodeURIComponent(buyerEmail)}&arch=${encodeURIComponent(currentArch || 'arm64')}`,
+                { cache: 'no-store' }
+            );
+            const authData = await authRes.json().catch(() => ({}));
+            if (authRes.status === 401 || authRes.status === 402 || authData.requiresPurchase) {
+                openPromptPayCheckout(currentApp);
+                return;
+            }
+            if (authRes.ok && authData.url) {
+                finalUrl = authData.url;
+            }
+        } catch {}
+    }
+
     const appTitle = titleOverride || currentApp.title;
     const appSize = sizeOverride || finalSize;
-    currentApp.fullApkUrl = currentApp.apkUrl;
+    currentApp.fullApkUrl = finalUrl || currentApp.apkUrl;
     currentApp.finalDownloadUrl = finalUrl;
 
     clearInterval(downloadInterval);
     ShenallBgDownloader.start({ ...currentApp, title: appTitle }, finalUrl, appSize, isDelta);
 }
+
+let promptPayCheckoutApp = null;
+let promptPayCurrentId = '';
+let selectedPromptPaySlipFile = null;
+
+async function ensurePaymentConfigLoaded() {
+    if (window.shenallPaymentConfig) return window.shenallPaymentConfig;
+    try {
+        const res = await fetch(`${getStoreApiBase()}/api/payments/config`, { cache: 'no-store' });
+        if (res.ok) {
+            window.shenallPaymentConfig = await res.json();
+        }
+    } catch {}
+    return window.shenallPaymentConfig || { promptPayConfigured: false, promptPayId: '', promptPayName: 'Shenall Store', currency: 'THB', countryCode: 'TH' };
+}
+
+async function uploadBuyerSlipFile(file) {
+    if (!file) throw new Error('กรุณาเลือกไฟล์รูปสลิป');
+    if (!/^image\//i.test(file.type || '')) {
+        throw new Error('รองรับเฉพาะไฟล์รูปภาพสลิปเท่านั้น');
+    }
+    if (file.size > 10 * 1024 * 1024) {
+        throw new Error('ขนาดรูปสลิปต้องไม่เกิน 10 MB');
+    }
+    const safeName = encodeURIComponent(file.name || 'slip.jpg');
+    const cType = encodeURIComponent(file.type || 'image/jpeg');
+    const res = await fetch(`${getStoreApiBase()}/api/upload/proxy?filename=${safeName}&contentType=${cType}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type || 'image/jpeg' },
+        body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.publicUrl) {
+        throw new Error(data.error || 'อัปโหลดรูปสลิปไม่สำเร็จ');
+    }
+    return data.publicUrl;
+}
+
+function resetPromptPaySlipPicker() {
+    selectedPromptPaySlipFile = null;
+    const inputEl = document.getElementById('pp-slip-input');
+    const emptyEl = document.getElementById('pp-slip-empty');
+    const wrapEl = document.getElementById('pp-slip-preview-wrap');
+    const imgEl = document.getElementById('pp-slip-preview-img');
+    if (inputEl) inputEl.value = '';
+    if (emptyEl) emptyEl.classList.remove('hidden');
+    if (wrapEl) wrapEl.classList.add('hidden');
+    if (imgEl) imgEl.removeAttribute('src');
+}
+
+function handlePromptPaySlipSelected(input) {
+    const file = input && input.files && input.files[0];
+    if (!file) {
+        resetPromptPaySlipPicker();
+        return;
+    }
+    if (!/^image\//i.test(file.type || '')) {
+        showToast('⚠️ กรุณาเลือกไฟล์รูปภาพสลิปเท่านั้น');
+        resetPromptPaySlipPicker();
+        return;
+    }
+    selectedPromptPaySlipFile = file;
+    const emptyEl = document.getElementById('pp-slip-empty');
+    const wrapEl = document.getElementById('pp-slip-preview-wrap');
+    const imgEl = document.getElementById('pp-slip-preview-img');
+    const nameEl = document.getElementById('pp-slip-filename');
+    if (nameEl) nameEl.innerText = file.name || 'slip.jpg';
+    if (emptyEl) emptyEl.classList.add('hidden');
+    if (wrapEl) wrapEl.classList.remove('hidden');
+    if (imgEl) {
+        const reader = new FileReader();
+        reader.onload = e => {
+            if (e.target && e.target.result) imgEl.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+    }
+}
+
+async function openPromptPayCheckout(appObj) {
+    const modalEl = document.getElementById('promptPayCheckoutModal');
+    const contentEl = document.getElementById('promptPayCheckoutContent');
+    if (!modalEl || !contentEl || !appObj) return;
+
+    promptPayCheckoutApp = appObj;
+    promptPayCurrentId = '';
+    resetPromptPaySlipPicker();
+
+    const userStr = localStorage.getItem('shenall_user');
+    const user = userStr ? JSON.parse(userStr) : {};
+    const buyerEmail = String(user.email || '').trim().toLowerCase();
+
+    const iconEl = document.getElementById('pp-app-icon');
+    const iconSrc = appObj.iconUrl || appObj.icon || '📱';
+    const fbEmoji = escapeHtml(!isImageSrc(appObj.icon) && appObj.icon ? appObj.icon : '📱');
+    if (iconEl) {
+        iconEl.className = `w-13 h-13 ${escapeHtml(appObj.bgClass || getIconBg(appObj.title || appObj.name || ''))} squircle flex items-center justify-center overflow-hidden text-2xl text-white shrink-0`;
+        iconEl.innerHTML = isImageSrc(iconSrc)
+            ? `<img src="${escapeHtml(iconSrc)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fbEmoji}'">`
+            : fbEmoji;
+    }
+
+    const titleEl = document.getElementById('pp-app-title');
+    const devEl = document.getElementById('pp-app-dev');
+    const priceEl = document.getElementById('pp-app-price');
+    const emailEl = document.getElementById('pp-buyer-email');
+    const warnEl = document.getElementById('pp-setup-warning');
+    const pendingEl = document.getElementById('pp-pending-banner');
+    const qrContainer = document.getElementById('pp-qr-container');
+    const qrImg = document.getElementById('pp-qr-img');
+    const ppNameEl = document.getElementById('pp-promptpay-name');
+    const ppIdEl = document.getElementById('pp-promptpay-id');
+    const procEl = document.getElementById('pp-processing-status');
+    const submitBtn = document.getElementById('pp-submit-btn');
+
+    if (titleEl) titleEl.innerText = appObj.title || appObj.name || 'App';
+    if (devEl) devEl.innerText = appObj.developer || 'Shenall Developer';
+    if (priceEl) priceEl.innerText = formatBaht(appObj.price, true);
+    if (emailEl) emailEl.innerText = buyerEmail || '-';
+    if (procEl) procEl.classList.add('hidden');
+    if (warnEl) warnEl.classList.add('hidden');
+    if (qrContainer) qrContainer.classList.add('hidden');
+
+    const isPending = isAppPendingVerification(appObj);
+    if (pendingEl) pendingEl.classList.toggle('hidden', !isPending);
+
+    modalEl.classList.remove('hidden');
+    modalEl.classList.add('flex');
+    requestAnimationFrame(() => {
+        modalEl.classList.remove('opacity-0');
+        contentEl.classList.remove('translate-y-10');
+    });
+
+    try {
+        const targetId = appObj.id || appObj.package || appObj.title;
+        const res = await fetch(`${getStoreApiBase()}/api/payments/promptpay-qr?appId=${encodeURIComponent(targetId)}`, { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.setupRequired || !data.qrDataUrl) {
+            if (warnEl) warnEl.classList.remove('hidden');
+            if (submitBtn) submitBtn.disabled = true;
+            return;
+        }
+        promptPayCurrentId = data.promptPayId || '';
+        if (qrImg) qrImg.src = data.qrDataUrl;
+        if (ppNameEl) ppNameEl.innerText = data.promptPayName || 'Shenall Store';
+        if (ppIdEl) ppIdEl.innerText = promptPayCurrentId;
+        if (qrContainer) qrContainer.classList.remove('hidden');
+        if (submitBtn) submitBtn.disabled = false;
+    } catch {
+        if (warnEl) warnEl.classList.remove('hidden');
+        if (submitBtn) submitBtn.disabled = true;
+    }
+}
+
+function closePromptPayCheckout() {
+    const modalEl = document.getElementById('promptPayCheckoutModal');
+    const contentEl = document.getElementById('promptPayCheckoutContent');
+    if (!modalEl || !contentEl) return;
+    modalEl.classList.add('opacity-0');
+    contentEl.classList.add('translate-y-10');
+    setTimeout(() => {
+        modalEl.classList.add('hidden');
+        modalEl.classList.remove('flex');
+    }, 240);
+}
+
+function copyPromptPayId() {
+    if (!promptPayCurrentId) return;
+    navigator.clipboard?.writeText(promptPayCurrentId).then(() => {
+        showToast('คัดลอกหมายเลข PromptPay แล้ว');
+    }).catch(() => {
+        showToast('PromptPay: ' + promptPayCurrentId);
+    });
+}
+
+async function handlePromptPaySlipSubmit() {
+    const appObj = promptPayCheckoutApp;
+    if (!appObj) return;
+    const userStr = localStorage.getItem('shenall_user');
+    const user = userStr ? JSON.parse(userStr) : {};
+    const buyerEmail = String(user.email || '').trim().toLowerCase();
+    const buyerName = String(user.name || 'Shenall User').trim();
+
+    if (!buyerEmail || buyerEmail === 'guest@shenall.store') {
+        closePromptPayCheckout();
+        showMobileAlert('กรุณาเข้าสู่ระบบ VeloID', 'ไม่สามารถซื้อแอปด้วยบัญชีผู้เยี่ยมชมได้ กรุณาเข้าสู่ระบบด้วย VeloID');
+        showProfilePage();
+        return;
+    }
+    if (!selectedPromptPaySlipFile) {
+        showToast('กรุณาเลือกรูปสลิปโอนเงินก่อนกดยืนยัน');
+        return;
+    }
+
+    const procEl = document.getElementById('pp-processing-status');
+    const submitBtn = document.getElementById('pp-submit-btn');
+    if (procEl) procEl.classList.remove('hidden');
+    if (submitBtn) submitBtn.disabled = true;
+
+    try {
+        const slipUrl = await uploadBuyerSlipFile(selectedPromptPaySlipFile);
+        const verifyRes = await fetch(`${getStoreApiBase()}/api/purchases/promptpay-slip`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                appId: appObj.id || appObj.package || appObj.title,
+                buyerEmail,
+                buyerName,
+                slipUrl,
+            }),
+        });
+        const verifyData = await verifyRes.json().catch(() => ({}));
+        if (!verifyRes.ok || !verifyData.success) {
+            throw new Error(verifyData.error || 'บันทึกสลิปไม่สำเร็จ');
+        }
+
+        if (verifyData.purchase) {
+            window.userPurchases = [verifyData.purchase, ...(window.userPurchases || [])];
+        }
+        await refreshUserPurchasesAndCatalog();
+
+        if (verifyData.status === 'paid') {
+            closePromptPayCheckout();
+            showToast('ชำระเงินสำเร็จ! กำลังเริ่มดาวน์โหลด...');
+            if (verifyData.downloadUrl) {
+                currentApp.apkUrl = verifyData.downloadUrl;
+            }
+            currentApp.isPurchased = true;
+            startDownloadFlow();
+        } else {
+            const pendingEl = document.getElementById('pp-pending-banner');
+            if (pendingEl) pendingEl.classList.remove('hidden');
+            resetPromptPaySlipPicker();
+            showToast('ส่งสลิปแล้ว กำลังรอแอดมินตรวจสอบเพื่อปลดล็อกแอป');
+        }
+    } catch (err) {
+        showMobileAlert('ส่งสลิปไม่สำเร็จ', (err && err.message) || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+        if (procEl) procEl.classList.add('hidden');
+        if (submitBtn) submitBtn.disabled = false;
+    }
+}
+
+async function refreshPromptPayOrderStatus() {
+    showToast('กำลังตรวจสอบสถานะล่าสุด...');
+    await refreshUserPurchasesAndCatalog();
+    const appObj = promptPayCheckoutApp;
+    if (!appObj) return;
+    const updated = (window.appDatabase || []).find(a => a.id === appObj.id) || appObj;
+    if (isAppPurchased(updated)) {
+        closePromptPayCheckout();
+        showToast('อนุมัติแล้ว! กำลังเริ่มดาวน์โหลด APK...');
+        currentApp.isPurchased = true;
+        if (updated.apkUrl) currentApp.apkUrl = updated.apkUrl;
+        startDownloadFlow();
+    } else if (isAppPendingVerification(updated)) {
+        showToast('ยังคงรอตรวจสอบสลิป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง');
+    } else {
+        const pendingEl = document.getElementById('pp-pending-banner');
+        if (pendingEl) pendingEl.classList.add('hidden');
+        showToast('กรุณาอัปโหลดสลิปใหม่อีกครั้ง');
+    }
+}
+
+async function openPaymentHistoryModal() {
+    const modalEl = document.getElementById('paymentHistoryModal');
+    const contentEl = document.getElementById('paymentHistoryContent');
+    const listEl = document.getElementById('paymentHistoryList');
+    if (!modalEl || !contentEl || !listEl) return;
+
+    const userStr = localStorage.getItem('shenall_user');
+    const user = userStr ? JSON.parse(userStr) : null;
+    const email = user && !user.isGuest && user.email !== 'guest@shenall.store' ? String(user.email).trim().toLowerCase() : '';
+
+    listEl.innerHTML = '<div class="py-8 text-center text-xs text-slate-400">กำลังโหลดประวัติการชำระเงิน...</div>';
+    modalEl.classList.remove('hidden');
+    modalEl.classList.add('flex');
+    requestAnimationFrame(() => {
+        modalEl.classList.remove('opacity-0');
+        contentEl.classList.remove('translate-y-10');
+    });
+
+    if (!email) {
+        listEl.innerHTML = '<div class="py-8 text-center text-xs text-slate-500 dark:text-zinc-400">กรุณาเข้าสู่ระบบด้วย VeloID เพื่อดูประวัติการซื้อแอปของคุณ</div>';
+        return;
+    }
+
+    try {
+        const res = await fetch(`${getStoreApiBase()}/api/purchases?email=${encodeURIComponent(email)}`, { cache: 'no-store' });
+        const rows = res.ok ? await res.json() : [];
+        window.userPurchases = Array.isArray(rows) ? rows : [];
+        if (!Array.isArray(rows) || rows.length === 0) {
+            listEl.innerHTML = '<div class="py-8 text-center text-xs text-slate-500 dark:text-zinc-400">ยังไม่มีรายการซื้อแอปพลิเคชันในบัญชีนี้</div>';
+            return;
+        }
+        listEl.innerHTML = rows.map(p => {
+            const dateStr = p.purchasedAt ? new Date(p.purchasedAt).toLocaleDateString('th-TH', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+            const jsName = (p.appName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            const statusText = p.status === 'paid' ? 'ปลดล็อกแล้ว' : (p.status === 'rejected' ? 'สลิปถูกปฏิเสธ' : 'รอตรวจสลิป');
+            const statusClass = p.status === 'paid' ? 'text-emerald-600 dark:text-emerald-400' : (p.status === 'rejected' ? 'text-rose-500' : 'text-amber-600 dark:text-amber-400');
+            return `
+                <div onclick="closePaymentHistoryModal(); openAppDetail('${jsName}')" class="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800/70 border border-slate-900/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 cursor-pointer hover:border-emerald-500/40">
+                    <div class="min-w-0 flex-1">
+                        <div class="text-sm font-bold text-slate-950 dark:text-white truncate">${escapeHtml(p.appName || 'App')}</div>
+                        <div class="text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">${escapeHtml(p.paymentMethod || 'PromptPay QR')} · ${escapeHtml(dateStr)}</div>
+                    </div>
+                    <div class="text-right shrink-0">
+                        <div class="text-sm font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">${escapeHtml(formatBaht(p.amount, true))}</div>
+                        <div class="text-[10px] font-bold ${statusClass}">${statusText}</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    } catch {
+        listEl.innerHTML = '<div class="py-8 text-center text-xs text-rose-500">โหลดประวัติการชำระเงินไม่สำเร็จ</div>';
+    }
+}
+
+function closePaymentHistoryModal() {
+    const modalEl = document.getElementById('paymentHistoryModal');
+    const contentEl = document.getElementById('paymentHistoryContent');
+    if (!modalEl || !contentEl) return;
+    modalEl.classList.add('opacity-0');
+    contentEl.classList.add('translate-y-10');
+    setTimeout(() => {
+        modalEl.classList.add('hidden');
+        modalEl.classList.remove('flex');
+    }, 240);
+}
+
+window.openPromptPayCheckout = openPromptPayCheckout;
+window.closePromptPayCheckout = closePromptPayCheckout;
+window.copyPromptPayId = copyPromptPayId;
+window.handlePromptPaySlipSelected = handlePromptPaySlipSelected;
+window.handlePromptPaySlipSubmit = handlePromptPaySlipSubmit;
+window.refreshPromptPayOrderStatus = refreshPromptPayOrderStatus;
+window.openPaymentHistoryModal = openPaymentHistoryModal;
+window.closePaymentHistoryModal = closePaymentHistoryModal;
 
 function triggerSystemInstall() {
     if (ShenallBgDownloader.activeModalTaskId) {

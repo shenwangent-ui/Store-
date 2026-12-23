@@ -34,9 +34,23 @@ data class StoreApp(
     val bgClass: String = "",
     val priceType: String = "free",
     val price: Double = 0.0,
+    val isPurchased: Boolean = false,
     val timestamp: String = "",
     val archVariants: List<ArchVariant> = emptyList()
 ) {
+    val isPaid: Boolean
+        get() = priceType == "paid" && price > 0.0
+
+    fun formattedPrice(forceDecimals: Boolean = false): String {
+        if (price <= 0.0) return "ฟรี"
+        val isWhole = (price % 1.0) == 0.0
+        return if (forceDecimals || !isWhole) {
+            "฿" + String.format(java.util.Locale.US, "%,.2f", price)
+        } else {
+            "฿" + String.format(java.util.Locale.US, "%,.0f", price)
+        }
+    }
+
     val displayDescription: String
         get() = fullDescription.ifBlank { description.ifBlank { shortDescription.ifBlank { "แอปพลิเคชันคุณภาพบน Shenall Store" } } }
 
@@ -65,6 +79,35 @@ data class StoreApp(
         }
     }
 }
+
+data class PurchaseRecord(
+    val id: String,
+    val appId: String,
+    val appName: String,
+    val packageName: String,
+    val amount: Double,
+    val paymentMethod: String,
+    val purchasedAt: String,
+    val status: String = "paid",
+    val slipUrl: String = ""
+)
+
+data class PaymentConfig(
+    val promptPayConfigured: Boolean = false,
+    val promptPayId: String = "",
+    val promptPayName: String = "Shenall Store",
+    val autoSlipVerify: Boolean = false
+)
+
+data class PromptPayQrInfo(
+    val appId: String,
+    val appName: String,
+    val amount: Double,
+    val promptPayId: String,
+    val promptPayName: String,
+    val autoSlipVerify: Boolean,
+    val qrDataUrl: String
+)
 
 data class AppReview(
     val id: String,

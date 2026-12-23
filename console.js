@@ -2357,6 +2357,7 @@ window.showAdminDashboard = function() {
                     กลับโหมดนักพัฒนา
                 </button>
             </div>
+            <div id="admin-promptpay-panel" class="mb-6"></div>
             <div id="admin-ai-manager-panel" class="mb-6"></div>
             <div id="admin-ai-suite-panel" class="mb-6"></div>
             <div id="admin-filter-tabs" class="flex flex-wrap gap-2 mb-5"></div>
@@ -2369,6 +2370,171 @@ window.showAdminDashboard = function() {
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
     loadAdminDashboard();
+};
+
+function renderAdminPromptPayPanel(payCfg, adminPurchases) {
+    const panel = document.getElementById('admin-promptpay-panel');
+    if (!panel) return;
+
+    const isStatic = isStaticConsoleHost();
+    const configured = Boolean(payCfg && payCfg.promptPayConfigured);
+    const autoVerify = Boolean(payCfg && payCfg.autoSlipVerify);
+    const ppId = (payCfg && payCfg.promptPayId) || '';
+    const ppName = (payCfg && payCfg.promptPayName) || 'Shenall Store';
+
+    const orders = Array.isArray(adminPurchases) ? adminPurchases : [];
+    const pendingOrders = orders.filter(o => o.status === 'pending_verification');
+    const recentOrders = orders.slice(0, 12);
+
+    const statusBadge = (status) => {
+        if (status === 'paid') return '<span class="text-[10px] bg-emerald-100 text-emerald-700 font-bold px-2 py-0.5 rounded-full">ชำระแล้ว</span>';
+        if (status === 'rejected') return '<span class="text-[10px] bg-red-100 text-red-700 font-bold px-2 py-0.5 rounded-full">ปฏิเสธสลิป</span>';
+        return '<span class="text-[10px] bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded-full">รอตรวจสลิป</span>';
+    };
+
+    const ordersHtml = recentOrders.length === 0
+        ? '<div class="text-xs text-gray-500 bg-white/70 border border-emerald-100 rounded-xl p-4 text-center">ยังไม่มีรายการชำระเงิน PromptPay จากผู้ซื้อ</div>'
+        : `<div class="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+            ${recentOrders.map(o => {
+                const oid = escapeHtml(o.id);
+                const dateStr = o.purchasedAt ? new Date(o.purchasedAt).toLocaleString('th-TH', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+                const isPending = o.status === 'pending_verification';
+                const slipBtn = o.slipUrl
+                    ? `<button type="button" onclick="openPayoutSlipModal('${escapeHtml(o.slipUrl)}')" class="px-3 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-[11px] font-bold hover:bg-blue-100 shrink-0">🧾 ดูสลิป</button>`
+                    : '';
+                const actionBtns = isPending
+                    ? `<button type="button" onclick="reviewSlipOrder('${oid}', 'approve')" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 shrink-0">✅ อนุมัติปลดล็อกแอป</button>
+                       <button type="button" onclick="reviewSlipOrder('${oid}', 'reject')" class="px-3 py-1.5 bg-red-50 text-red-600 border border-red-200 rounded-lg text-[11px] font-bold hover:bg-red-100 shrink-0">❌ ปฏิเสธสลิป</button>`
+                    : '';
+                return `
+                    <div class="bg-white rounded-xl border ${isPending ? 'border-amber-300 shadow-xs' : 'border-gray-200'} p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="font-bold text-sm text-gray-900">${escapeHtml(o.appName || 'App')}</span>
+                                <span class="text-xs font-extrabold text-emerald-700 tabular-nums">฿${Number(o.amount || 0).toFixed(2)}</span>
+                                ${statusBadge(o.status)}
+                            </div>
+                            <div class="text-xs text-gray-600 mt-1 truncate">ผู้ซื้อ: <strong>${escapeHtml(o.buyerName || '-')}</strong> (${escapeHtml(o.buyerEmail || '-')})</div>
+                            <div class="text-[11px] text-gray-400 mt-0.5">${escapeHtml(dateStr)}${o.verifiedBy ? ` · ตรวจโดย: ${escapeHtml(o.verifiedBy)}` : ''}${o.rejectionReason ? ` · เหตุผล: ${escapeHtml(o.rejectionReason)}` : ''}</div>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            ${slipBtn}
+                            ${actionBtns}
+                        </div>
+                    </div>
+                `;
+            }).join('')}
+        </div>`;
+
+    panel.innerHTML = `
+        <div class="rounded-2xl border ${configured ? 'bg-emerald-50/60 border-emerald-200' : 'bg-amber-50 border-amber-200'} p-5 shadow-sm">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b ${configured ? 'border-emerald-200/70' : 'border-amber-200/70'}">
+                <div class="flex items-start gap-3">
+                    <div class="w-12 h-12 rounded-2xl ${configured ? 'bg-emerald-600' : 'bg-amber-500'} text-white flex items-center justify-center text-2xl shrink-0">💳</div>
+                    <div>
+                        <h3 class="text-base font-bold text-gray-900 flex flex-wrap items-center gap-2">
+                            <span>ระบบรับชำระเงิน PromptPay QR + แนบสลิป</span>
+                            <span class="text-[10px] px-2.5 py-0.5 rounded-full font-bold ${configured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-200 text-amber-900'}">
+                                ${configured ? 'พร้อมรับเงินเข้าบัญชีร้านค้า' : 'กรุณากรอกเบอร์/เลข PromptPay ด้านขวา'}
+                            </span>
+                            <span class="text-[10px] px-2.5 py-0.5 rounded-full font-bold ${autoVerify ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-700'}">
+                                ${autoVerify ? '⚡ ตรวจสลิปอัตโนมัติ (API)' : '👤 แอดมินกดอนุมัติ 1 คลิก'}
+                            </span>
+                        </h3>
+                        <p class="text-xs text-gray-600 mt-1">
+                            ไม่ต้องจดบริษัทหรือเชื่อมบัตรเครดิต — ลูกค้าสแกน QR จ่ายตามยอดจริงเข้า PromptPay แล้วแนบสลิปเพื่อปลดล็อกแอปได้ทันที
+                        </p>
+                    </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <input type="text" id="adminPromptPayId" value="${escapeHtml(ppId)}" ${isStatic ? 'disabled' : ''} placeholder="เบอร์มือถือ 10 หลัก หรือ บัตร ปชช. 13 หลัก" class="w-56 bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs font-mono text-gray-900 focus:border-emerald-500 outline-none">
+                    <input type="text" id="adminPromptPayName" value="${escapeHtml(ppName)}" ${isStatic ? 'disabled' : ''} placeholder="ชื่อบัญชีรับเงิน" class="w-40 bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs text-gray-900 focus:border-emerald-500 outline-none">
+                    <button type="button" onclick="saveAdminPromptPaySettings()" ${isStatic ? 'disabled' : ''} class="px-4 py-2 ${isStatic ? 'bg-slate-400 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-700'} text-white text-xs font-bold rounded-xl shadow-xs transition-colors">
+                        บันทึก PromptPay
+                    </button>
+                </div>
+            </div>
+            <div class="mt-4">
+                <div class="flex items-center justify-between mb-2.5">
+                    <div class="text-xs font-bold text-gray-800 flex items-center gap-2">
+                        <span>คิวตรวจสอบสลิปลูกค้า</span>
+                        ${pendingOrders.length > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black">รอตรวจ ${pendingOrders.length}</span>` : ''}
+                    </div>
+                    <button type="button" onclick="loadAdminDashboard()" class="text-[11px] font-bold text-emerald-700 hover:underline">🔄 รีเฟรชรายการ</button>
+                </div>
+                ${ordersHtml}
+            </div>
+        </div>
+    `;
+}
+
+window.saveAdminPromptPaySettings = async function() {
+    if (isStaticConsoleHost()) {
+        showToast('🔒 กรุณาตั้งค่าผ่านเซิร์ฟเวอร์ Backend');
+        return;
+    }
+    const userStr = localStorage.getItem('shenall_user');
+    const userData = userStr ? JSON.parse(userStr) : null;
+    const adminEmail = userData && userData.email ? userData.email : '';
+    const promptPayId = (document.getElementById('adminPromptPayId')?.value || '').trim();
+    const promptPayName = (document.getElementById('adminPromptPayName')?.value || '').trim() || 'Shenall Store';
+
+    try {
+        const res = await fetch(`${API_BASE_URL}/api/admin/payment-settings`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ adminEmail, promptPayId, promptPayName }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'บันทึกการตั้งค่าไม่สำเร็จ');
+        showToast('✅ บันทึกหมายเลข PromptPay ร้านค้าแล้ว!');
+        loadAdminDashboard();
+    } catch (err) {
+        showToast('❌ ' + (err && err.message ? err.message : 'บันทึก PromptPay ไม่สำเร็จ'));
+    }
+};
+
+window.reviewSlipOrder = async function(orderId, decision) {
+    if (!orderId) return;
+    const userStr = localStorage.getItem('shenall_user');
+    const userData = userStr ? JSON.parse(userStr) : null;
+    const adminEmail = userData && userData.email ? userData.email : '';
+
+    let reason = '';
+    if (decision === 'reject') {
+        const ok = await showConfirmModal({
+            title: 'ยืนยันปฏิเสธสลิปโอนเงิน',
+            message: 'หากปฏิเสธสลิป ลูกค้าจะยังไม่สามารถดาวน์โหลดแอปนี้ได้และต้องส่งสลิปใหม่',
+            confirmText: 'ปฏิเสธสลิป',
+            cancelText: 'ยกเลิก',
+            danger: true
+        });
+        if (!ok) return;
+        reason = 'ยอดเงินไม่เข้าบัญชีหรือสลิปไม่ถูกต้อง';
+    } else {
+        const ok = await showConfirmModal({
+            title: 'อนุมัติสลิปและปลดล็อกแอป',
+            message: 'ยืนยันว่าตรวจยอดโอนเข้า PromptPay แล้ว และต้องการปลดล็อกไฟล์ APK ให้ลูกค้าทันที?',
+            confirmText: 'อนุมัติเลย',
+            cancelText: 'ยกเลิก',
+            danger: false
+        });
+        if (!ok) return;
+    }
+
+    try {
+        const res = await fetch(`${API_BASE_URL}/api/admin/purchases/${encodeURIComponent(orderId)}/review`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ adminEmail, decision, reason }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'ดำเนินการไม่สำเร็จ');
+        showToast(decision === 'approve' ? '✅ อนุมัติสลิปและปลดล็อกแอปให้ลูกค้าแล้ว!' : '❌ ปฏิเสธสลิปเรียบร้อยแล้ว');
+        loadAdminDashboard();
+    } catch (err) {
+        showToast('❌ ' + (err && err.message ? err.message : 'ไม่สามารถอัปเดตสถานะสลิปได้'));
+    }
 };
 
 function renderAIManagerPanel(aiStatus) {
@@ -3067,13 +3233,18 @@ window.loadAdminDashboard = async function() {
 
     try {
         const isStatic = isStaticConsoleHost();
-        const [appsRes, aiStatusRes, aiOverviewRes, reportsRes, payoutAccRes, payoutsRes] = await Promise.all([
+        const userStr = localStorage.getItem('shenall_user');
+        const userObj = userStr ? JSON.parse(userStr) : null;
+        const adminEmail = userObj && userObj.email ? String(userObj.email).trim().toLowerCase() : '';
+        const [appsRes, aiStatusRes, aiOverviewRes, reportsRes, payoutAccRes, payoutsRes, payCfgRes, adminPurchasesRes] = await Promise.all([
             fetch(`${API_BASE_URL}/api/apps`, { cache: 'no-store' }),
             isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/ai-manager/status`).catch(() => null),
             isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/ai-agents/overview`).catch(() => null),
             isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/reports`).catch(() => null),
             isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/admin/developer-payout-accounts`).catch(() => null),
             isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/payouts`).catch(() => null),
+            isStatic ? Promise.resolve(null) : fetch(`${API_BASE_URL}/api/payments/config`, { cache: 'no-store' }).catch(() => null),
+            (!isStatic && adminEmail) ? fetch(`${API_BASE_URL}/api/admin/purchases?adminEmail=${encodeURIComponent(adminEmail)}`, { cache: 'no-store' }).catch(() => null) : Promise.resolve(null),
         ]);
         if (!appsRes || !appsRes.ok) throw new Error('Failed to load apps');
         window.adminAppsList = await appsRes.json();
@@ -3083,6 +3254,9 @@ window.loadAdminDashboard = async function() {
         const payoutAccData = payoutAccRes && payoutAccRes.ok ? await payoutAccRes.json() : null;
         window.adminDevPayoutMap = (payoutAccData && payoutAccData.accounts) ? payoutAccData.accounts : {};
         window.adminPayoutHistory = (payoutsRes && payoutsRes.ok) ? await payoutsRes.json() : [];
+        const payCfg = payCfgRes && payCfgRes.ok ? await payCfgRes.json() : null;
+        const adminPurchases = adminPurchasesRes && adminPurchasesRes.ok ? await adminPurchasesRes.json() : [];
+        renderAdminPromptPayPanel(payCfg, adminPurchases);
         renderAIManagerPanel(aiStatus);
         renderThreeAIAgentsPanel(window.latestAISuiteOverview, window.latestAdminReports);
         renderAdminDashboardList();

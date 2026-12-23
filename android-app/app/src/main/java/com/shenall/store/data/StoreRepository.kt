@@ -10,6 +10,9 @@ import com.shenall.store.BuildConfig
 import com.shenall.store.model.AppReview
 import com.shenall.store.model.ArchVariant
 import com.shenall.store.model.DeveloperProfile
+import com.shenall.store.model.PaymentConfig
+import com.shenall.store.model.PromptPayQrInfo
+import com.shenall.store.model.PurchaseRecord
 import com.shenall.store.model.StoreApp
 import com.shenall.store.model.SyncStatus
 import com.shenall.store.model.UserSession
@@ -210,14 +213,195 @@ class StoreRepository(private val context: Context) {
         }
     }
 
-    fun fetchStoreApps(): FetchAppsResult {
+    fun fetchStoreApps(buyerEmail: String = ""): FetchAppsResult {
         prefs.edit().remove(KEY_CACHED_APPS).apply()
-        val res = executeHttp("$activeBaseUrl/api/apps")
+        val cleanEmail = buyerEmail.trim().lowercase()
+        val query = if (cleanEmail.isNotBlank() && cleanEmail != "guest@shenall.store") {
+            "scope=store&buyerEmail=${Uri.encode(cleanEmail)}"
+        } else {
+            "scope=store"
+        }
+        val res = executeHttp("$activeBaseUrl/api/apps?$query")
         if (res.code == 200 && res.body.trimStart().startsWith("[")) {
             val parsed = parseAppsJson(res.body)
             return FetchAppsResult(parsed, SyncStatus.LIVE_SYNCED, activeBaseUrl)
         }
         return FetchAppsResult(emptyList(), SyncStatus.OFFLINE_CACHE, activeBaseUrl)
+    }
+
+    fun fetchUserPurchases(email: String): List<PurchaseRecord> {
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isBlank() || cleanEmail == "guest@shenall.store") return emptyList()
+        val res = executeHttp("$activeBaseUrl/api/purchases?email=${Uri.encode(cleanEmail)}")
+        if (res.code != 200 || !res.body.trimStart().startsWith("[")) return emptyList()
+        return try {
+            val arr = JSONArray(res.body)
+            val list = mutableListOf<PurchaseRecord>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                list.add(
+                    PurchaseRecord(
+                        id = obj.optString("id", ""),
+                        appId = obj.optString("appId", ""),
+                        appName = obj.optString("appName", ""),
+                        packageName = obj.optString("packageName", ""),
+                        amount = obj.optDouble("amount", 0.0),
+                        paymentMethod = obj.optString("paymentMethod", "PromptPay QR"),
+                        purchasedAt = obj.optString("purchasedAt", ""),
+                        status = obj.optString("status", "paid"),
+                        slipUrl = obj.optString("slipUrl", "")
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun fetchPaymentConfig(): PaymentConfig {
+        val res = executeHttp("$activeBaseUrl/api/payments/config")
+        if (res.code != 200) return PaymentConfig()
+        return try {
+            val obj = JSONObject(res.body)
+            PaymentConfig(
+                promptPayConfigured = obj.optBoolean("promptPayConfigured", false),
+                promptPayId = obj.optString("promptPayId", ""),
+                promptPayName = obj.optString("promptPayName", "Shenall Store"),
+                autoSlipVerify = obj.optBoolean("autoSlipVerify", false)
+            )
+        } catch (_: Exception) {
+            PaymentConfig()
+        }
+    }
+
+    fun fetchPromptPayQr(appId: String): Result<PromptPayQrInfo> {
+        val res = executeHttp("$activeBaseUrl/api/payments/promptpay-qr?appId=${Uri.encode(appId)}")
+        return try {
+            val obj = JSONObject(res.body)
+            if (res.code in 200..299 && obj.optString("qrDataUrl", "").isNotBlank()) {
+                Result.success(
+                    PromptPayQrInfo(
+                        appId = obj.optString("appId", appId),
+                        appName = obj.optString("appName", ""),
+                        amount = obj.optDouble("amount", 0.0),
+                        promptPayId = obj.optString("promptPayId", ""),
+                        promptPayName = obj.optString("promptPayName", "Shenall Store"),
+                        autoSlipVerify = obj.optBoolean("autoSlipVerify", false),
+                        qrDataUrl = obj.optString("qrDataUrl", "")
+                    )
+                )
+            } else {
+                Result.failure(IllegalStateException(obj.optString("error", "ร้านค้ายังไม่ได้ตั้งค่า PromptPay")))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun uploadSlipImage(uri: Uri): Result<String> {
+        if (!activeBaseUrl.startsWith("https://")) {
+            return Result.failure(IllegalStateException("ไม่พบเซิร์ฟเวอร์ HTTPS ที่ปลอดภัย"))
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            val mimeType = (context.contentResolver.getType(uri) ?: "image/jpeg").ifBlank { "image/jpeg" }
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return Result.failure(IllegalStateException("ไม่สามารถอ่านไฟล์รูปสลิปได้"))
+            if (bytes.isEmpty() || bytes.size > 10 * 1024 * 1024) {
+                return Result.failure(IllegalStateException("ไฟล์สลิปต้องมีขนาดไม่เกิน 10 MB"))
+            }
+            val ext = when {
+                mimeType.contains("png", ignoreCase = true) -> "png"
+                mimeType.contains("webp", ignoreCase = true) -> "webp"
+                else -> "jpg"
+            }
+            val uploadUrl = "$activeBaseUrl/api/upload/proxy?filename=${Uri.encode("slip_${System.currentTimeMillis()}.$ext")}&contentType=${Uri.encode(mimeType)}"
+            conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                connectTimeout = 12000
+                readTimeout = 25000
+                setRequestProperty("Content-Type", mimeType)
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "ShenallNativeAndroid/${BuildConfig.VERSION_NAME}")
+                setFixedLengthStreamingMode(bytes.size)
+                outputStream.use { it.write(bytes) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            val obj = JSONObject(body)
+            val publicUrl = obj.optString("publicUrl", "")
+            if (code in 200..299 && publicUrl.isNotBlank()) {
+                Result.success(publicUrl)
+            } else {
+                Result.failure(IllegalStateException(obj.optString("error", "อัปโหลดสลิปไม่สำเร็จ")))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun submitPromptPaySlip(
+        appId: String,
+        buyerEmail: String,
+        buyerName: String,
+        slipUrl: String
+    ): Result<PurchaseRecord> {
+        val payload = JSONObject().apply {
+            put("appId", appId)
+            put("buyerEmail", buyerEmail.trim().lowercase())
+            put("buyerName", buyerName.trim().ifBlank { "Shenall User" })
+            put("slipUrl", slipUrl)
+        }
+        val res = executeHttp(
+            "$activeBaseUrl/api/purchases/promptpay-slip",
+            method = "POST",
+            jsonBody = payload.toString()
+        )
+        return try {
+            val obj = JSONObject(res.body)
+            if (res.code in 200..299 && obj.optBoolean("success", false)) {
+                val pObj = obj.optJSONObject("purchase")
+                val status = obj.optString("status", pObj?.optString("status", "pending_verification") ?: "pending_verification")
+                Result.success(
+                    PurchaseRecord(
+                        id = pObj?.optString("id", "") ?: "",
+                        appId = pObj?.optString("appId", appId) ?: appId,
+                        appName = pObj?.optString("appName", "") ?: "",
+                        packageName = pObj?.optString("packageName", "") ?: "",
+                        amount = pObj?.optDouble("amount", 0.0) ?: 0.0,
+                        paymentMethod = pObj?.optString("paymentMethod", "PromptPay QR") ?: "PromptPay QR",
+                        purchasedAt = pObj?.optString("purchasedAt", "") ?: "",
+                        status = status,
+                        slipUrl = slipUrl
+                    )
+                )
+            } else {
+                Result.failure(IllegalStateException(obj.optString("error", "ตรวจสอบสลิปไม่สำเร็จ")))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun resolveAuthorizedDownloadUrl(appId: String, email: String, arch: String): Result<String> {
+        val res = executeHttp(
+            "$activeBaseUrl/api/apps/${Uri.encode(appId)}/download-url?email=${Uri.encode(email.trim().lowercase())}&arch=${Uri.encode(arch)}"
+        )
+        return try {
+            val obj = JSONObject(res.body)
+            if (res.code in 200..299 && obj.optString("url", "").isNotBlank()) {
+                Result.success(obj.optString("url"))
+            } else {
+                Result.failure(IllegalStateException(obj.optString("error", "กรุณาชำระเงินก่อนดาวน์โหลด")))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     private fun parseAppsJson(raw: String): List<StoreApp> {
@@ -287,6 +471,7 @@ class StoreRepository(private val context: Context) {
                         bgClass = obj.optString("bgClass", ""),
                         priceType = obj.optString("priceType", "free"),
                         price = obj.optDouble("price", 0.0),
+                        isPurchased = obj.optBoolean("isPurchased", false),
                         timestamp = obj.optString("timestamp", ""),
                         archVariants = archList
                     )

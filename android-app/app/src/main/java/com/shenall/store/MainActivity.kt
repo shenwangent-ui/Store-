@@ -11,7 +11,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -24,12 +23,15 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.shenall.store.data.StoreRepository
 import com.shenall.store.model.DeveloperProfile
+import com.shenall.store.model.PaymentConfig
 import com.shenall.store.model.StoreApp
 import com.shenall.store.model.UserSession
 import com.shenall.store.service.ShenallDownloadService
 import com.shenall.store.ui.ShenallStoreRoot
 import com.shenall.store.ui.ShenallTheme
+import com.shenall.store.ui.stringsForLanguage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -42,6 +44,11 @@ class MainActivity : AppCompatActivity() {
     private var apps by mutableStateOf<List<StoreApp>>(emptyList())
     private var loadFailed by mutableStateOf(false)
     private var installedPackages by mutableStateOf<Map<String, String>>(emptyMap())
+    private var purchasedAppIds by mutableStateOf<Set<String>>(emptySet())
+    private var pendingPurchaseIds by mutableStateOf<Set<String>>(emptySet())
+    private var paymentConfig by mutableStateOf(PaymentConfig())
+    private var checkoutApp by mutableStateOf<StoreApp?>(null)
+    private var isSubmittingSlip by mutableStateOf(false)
     private var userSession by mutableStateOf<UserSession?>(null)
     private var developerProfile by mutableStateOf<DeveloperProfile?>(null)
     private var darkMode by mutableStateOf(false)
@@ -50,7 +57,18 @@ class MainActivity : AppCompatActivity() {
     private var focusedDownloadTaskId by mutableStateOf<String?>(null)
 
     private var pendingInstallAfterPermission: File? = null
+    private var pendingSlipApp: StoreApp? = null
     private var askedNotificationPermission = false
+
+    private val slipPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        val app = pendingSlipApp ?: checkoutApp
+        pendingSlipApp = null
+        if (uri != null && app != null) {
+            handleNativeSlipPicked(app, uri)
+        }
+    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -85,7 +103,9 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (focusedDownloadTaskId != null) {
+                if (checkoutApp != null) {
+                    checkoutApp = null
+                } else if (focusedDownloadTaskId != null) {
                     focusedDownloadTaskId = null
                 } else if (selectedApp != null) {
                     selectedApp = null
@@ -120,6 +140,17 @@ class MainActivity : AppCompatActivity() {
                     loadFailed = loadFailed,
                     onRetryLoadApps = { syncStoreCatalogSilently() },
                     installedPackages = installedPackages,
+                    purchasedAppIds = purchasedAppIds,
+                    pendingPurchaseIds = pendingPurchaseIds,
+                    paymentConfig = paymentConfig,
+                    checkoutApp = checkoutApp,
+                    isSubmittingSlip = isSubmittingSlip,
+                    onDismissCheckout = { checkoutApp = null },
+                    onPickSlip = { app ->
+                        pendingSlipApp = app
+                        slipPickerLauncher.launch("image/*")
+                    },
+                    onRefreshCheckoutStatus = { app -> refreshCheckoutStatusForApp(app) },
                     userSession = userSession,
                     developerProfile = developerProfile,
                     darkMode = darkMode,
@@ -165,11 +196,17 @@ class MainActivity : AppCompatActivity() {
                         repository.saveUserSession(guest)
                         userSession = guest
                         developerProfile = null
+                        purchasedAppIds = emptySet()
+                        pendingPurchaseIds = emptySet()
+                        syncStoreCatalogSilently()
                     },
                     onLogout = {
                         repository.saveUserSession(null)
                         userSession = null
                         developerProfile = null
+                        purchasedAppIds = emptySet()
+                        pendingPurchaseIds = emptySet()
+                        syncStoreCatalogSilently()
                     },
                     snackbarHostState = snackbarHostState
                 )
@@ -183,6 +220,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         installedPackages = repository.getInstalledPackagesMap()
+        syncStoreCatalogSilently()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -193,22 +231,67 @@ class MainActivity : AppCompatActivity() {
     private fun syncStoreCatalogSilently() {
         lifecycleScope.launch {
             loadFailed = false
-            val result = withContext(Dispatchers.IO) { repository.fetchStoreApps() }
+            val currentUser = userSession
+            val cleanEmail = if (currentUser != null && currentUser.provider != "guest") {
+                currentUser.email.trim().lowercase()
+            } else {
+                ""
+            }
+
+            val appsDeferred = async(Dispatchers.IO) { repository.fetchStoreApps(cleanEmail) }
+            val payCfgDeferred = async(Dispatchers.IO) { repository.fetchPaymentConfig() }
+            val purchasesDeferred = async(Dispatchers.IO) {
+                if (cleanEmail.isNotBlank()) repository.fetchUserPurchases(cleanEmail) else emptyList()
+            }
+            val devDeferred = async(Dispatchers.IO) {
+                if (cleanEmail.isNotBlank()) repository.fetchDeveloperProfile(cleanEmail) else null
+            }
+
+            val result = appsDeferred.await()
+            paymentConfig = payCfgDeferred.await()
+            val purchases = purchasesDeferred.await()
+            developerProfile = devDeferred.await()
+
+            val owned = mutableSetOf<String>()
+            val pendingSet = mutableSetOf<String>()
+            purchases.forEach { p ->
+                if (p.status == "paid") {
+                    if (p.appId.isNotBlank()) owned.add(p.appId)
+                    if (p.packageName.isNotBlank()) owned.add(p.packageName)
+                } else if (p.status == "pending_verification") {
+                    if (p.appId.isNotBlank()) pendingSet.add(p.appId)
+                    if (p.packageName.isNotBlank()) pendingSet.add(p.packageName)
+                }
+            }
+
             if (result.syncStatus == com.shenall.store.model.SyncStatus.LIVE_SYNCED) {
+                result.apps.filter { it.isPurchased }.forEach { a ->
+                    owned.add(a.id)
+                    if (a.packageName.isNotBlank()) owned.add(a.packageName)
+                }
                 apps = result.apps
                 loadFailed = false
+                val currentSelected = selectedApp
+                if (currentSelected != null) {
+                    selectedApp = result.apps.firstOrNull { it.id == currentSelected.id } ?: currentSelected
+                }
             } else {
                 apps = emptyList()
                 loadFailed = true
             }
+            purchasedAppIds = owned
+            pendingPurchaseIds = pendingSet
             installedPackages = withContext(Dispatchers.IO) { repository.getInstalledPackagesMap() }
-            val currentUser = userSession
-            if (currentUser != null && currentUser.provider != "guest") {
-                developerProfile = withContext(Dispatchers.IO) {
-                    repository.fetchDeveloperProfile(currentUser.email)
-                }
-            }
         }
+    }
+
+    private fun isOwnedApp(app: StoreApp): Boolean {
+        if (!app.isPaid) return true
+        if (app.isPurchased) return true
+        if (purchasedAppIds.contains(app.id)) return true
+        if (app.packageName.isNotBlank() && purchasedAppIds.contains(app.packageName)) return true
+        if (app.packageName.isNotBlank() && installedPackages.containsKey(app.packageName)) return true
+        return false
     }
 
     private fun requestNotificationsIfNeeded() {
@@ -226,17 +309,122 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startNativeDownload(app: StoreApp, arch: String) {
+        if (!isOwnedApp(app)) {
+            val currentUser = userSession
+            if (currentUser == null || currentUser.provider == "guest" || currentUser.email.isBlank()) {
+                lifecycleScope.launch {
+                    snackbarHostState.showSnackbar(stringsForLanguage(language).checkoutLoginRequired)
+                }
+                return
+            }
+            checkoutApp = app
+            return
+        }
+
         val url = app.primaryDownloadUrl(arch)
-        if (url.isBlank() || url.startsWith("#")) {
+        if (url.isNotBlank() && !url.startsWith("#")) {
+            requestNotificationsIfNeeded()
+            val taskId = ShenallDownloadService.enqueue(this, app, url, arch)
+            focusedDownloadTaskId = taskId
+            return
+        }
+
+        if (app.isPaid) {
+            val buyerEmail = userSession?.email ?: ""
             lifecycleScope.launch {
-                snackbarHostState.showSnackbar("แอป ${app.name} ยังไม่มีไฟล์ APK ให้ดาวน์โหลด")
+                val resolved = withContext(Dispatchers.IO) {
+                    repository.resolveAuthorizedDownloadUrl(app.id, buyerEmail, arch)
+                }
+                resolved.onSuccess { authUrl ->
+                    requestNotificationsIfNeeded()
+                    val taskId = ShenallDownloadService.enqueue(this@MainActivity, app, authUrl, arch)
+                    focusedDownloadTaskId = taskId
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "กรุณาชำระเงินก่อนดาวน์โหลด")
+                }
             }
             return
         }
 
-        requestNotificationsIfNeeded()
-        val taskId = ShenallDownloadService.enqueue(this, app, url, arch)
-        focusedDownloadTaskId = taskId
+        lifecycleScope.launch {
+            snackbarHostState.showSnackbar("แอป ${app.name} ยังไม่มีไฟล์ APK ให้ดาวน์โหลด")
+        }
+    }
+
+    private fun handleNativeSlipPicked(app: StoreApp, uri: Uri) {
+        val currentUser = userSession
+        if (currentUser == null || currentUser.provider == "guest" || currentUser.email.isBlank()) {
+            lifecycleScope.launch {
+                snackbarHostState.showSnackbar(stringsForLanguage(language).checkoutLoginRequired)
+            }
+            return
+        }
+        lifecycleScope.launch {
+            isSubmittingSlip = true
+            try {
+                val uploadRes = withContext(Dispatchers.IO) { repository.uploadSlipImage(uri) }
+                val slipUrl = uploadRes.getOrElse { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "อัปโหลดสลิปไม่สำเร็จ")
+                    return@launch
+                }
+                val submitRes = withContext(Dispatchers.IO) {
+                    repository.submitPromptPaySlip(app.id, currentUser.email, currentUser.name, slipUrl)
+                }
+                submitRes.onSuccess { record ->
+                    syncStoreCatalogSilently()
+                    if (record.status == "paid") {
+                        purchasedAppIds = purchasedAppIds + setOfNotNull(
+                            app.id.takeIf { it.isNotBlank() },
+                            app.packageName.takeIf { it.isNotBlank() }
+                        )
+                        checkoutApp = null
+                        snackbarHostState.showSnackbar("ชำระเงินสำเร็จ! กำลังเริ่มดาวน์โหลด...")
+                        startNativeDownload(app.copy(isPurchased = true), "arm64")
+                    } else {
+                        pendingPurchaseIds = pendingPurchaseIds + setOfNotNull(
+                            app.id.takeIf { it.isNotBlank() },
+                            app.packageName.takeIf { it.isNotBlank() }
+                        )
+                        snackbarHostState.showSnackbar("ส่งสลิปแล้ว กำลังรอแอดมินตรวจสอบเพื่อปลดล็อกแอป")
+                    }
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "บันทึกสลิปไม่สำเร็จ")
+                }
+            } finally {
+                isSubmittingSlip = false
+            }
+        }
+    }
+
+    private fun refreshCheckoutStatusForApp(app: StoreApp) {
+        lifecycleScope.launch {
+            val cleanEmail = userSession?.email?.trim()?.lowercase() ?: ""
+            if (cleanEmail.isBlank() || cleanEmail == "guest@shenall.store") return@launch
+            val purchases = withContext(Dispatchers.IO) { repository.fetchUserPurchases(cleanEmail) }
+            val owned = mutableSetOf<String>()
+            val pending = mutableSetOf<String>()
+            purchases.forEach { p ->
+                if (p.status == "paid") {
+                    if (p.appId.isNotBlank()) owned.add(p.appId)
+                    if (p.packageName.isNotBlank()) owned.add(p.packageName)
+                } else if (p.status == "pending_verification") {
+                    if (p.appId.isNotBlank()) pending.add(p.appId)
+                    if (p.packageName.isNotBlank()) pending.add(p.packageName)
+                }
+            }
+            purchasedAppIds = owned
+            pendingPurchaseIds = pending
+            syncStoreCatalogSilently()
+            if (owned.contains(app.id) || (app.packageName.isNotBlank() && owned.contains(app.packageName))) {
+                checkoutApp = null
+                snackbarHostState.showSnackbar("อนุมัติแล้ว! กำลังเริ่มดาวน์โหลด...")
+                startNativeDownload(app.copy(isPurchased = true), "arm64")
+            } else if (pending.contains(app.id) || (app.packageName.isNotBlank() && pending.contains(app.packageName))) {
+                snackbarHostState.showSnackbar("ยังคงรอตรวจสอบสลิป กรุณารอสักครู่แล้วลองใหม่")
+            } else {
+                snackbarHostState.showSnackbar("กรุณาแนบสลิปโอนเงินใหม่อีกครั้ง")
+            }
+        }
     }
 
     private fun installApkWithPermissionCheck(apkFile: File) {
@@ -304,9 +492,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 res.onSuccess { user ->
                     userSession = user
-                    developerProfile = withContext(Dispatchers.IO) {
-                        repository.fetchDeveloperProfile(user.email)
-                    }
+                    syncStoreCatalogSilently()
                     snackbarHostState.showSnackbar("ยินดีต้อนรับ ${user.name}")
                 }.onFailure { err ->
                     snackbarHostState.showSnackbar(err.message ?: "เข้าสู่ระบบ VeloID ไม่สำเร็จ")

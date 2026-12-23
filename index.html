@@ -393,7 +393,7 @@
                         <div id="profile-updates-badge" class="bg-rose-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-full mr-2 hidden tabular-nums">0</div>
                         <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 5l7 7-7 7"></path></svg>
                     </div>
-                    <div onclick="showMobileAlert('การชำระเงินและสมัครรับข้อมูล', 'คุณยังไม่มีประวัติการชำระเงิน หรือการสมัครรับข้อมูลใดๆ ในขณะนี้')" class="flex items-center p-4 hover:bg-slate-50/80 dark:hover:bg-white/[0.03] cursor-pointer transition-colors">
+                    <div onclick="openPaymentHistoryModal()" class="flex items-center p-4 hover:bg-slate-50/80 dark:hover:bg-white/[0.03] cursor-pointer transition-colors">
                         <div class="w-10 h-10 bg-violet-50 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400 rounded-xl flex items-center justify-center mr-3.5 shrink-0">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"></path></svg>
                         </div>
@@ -591,6 +591,98 @@
             </div>
         </div>
 
+        <!-- PROMPTPAY QR + SLIP CHECKOUT BOTTOM SHEET -->
+        <div id="promptPayCheckoutModal" class="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-50 hidden flex-col items-center justify-end sm:justify-center p-0 sm:p-4 opacity-0 transition-opacity duration-200">
+            <div class="bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] shadow-2xl pt-4 pb-7 px-6 relative transform translate-y-10 transition-transform duration-200" id="promptPayCheckoutContent">
+                <div class="w-10 h-1 bg-slate-300 dark:bg-zinc-700 rounded-full mx-auto mb-4 sm:hidden"></div>
+                <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-900/[0.06] dark:border-white/[0.08]">
+                    <div class="flex items-center gap-2">
+                        <span class="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-sky-600 text-white text-[11px] font-extrabold tracking-tight">PromptPay</span>
+                        <span class="text-sm font-extrabold text-slate-900 dark:text-white">สแกนจ่าย QR · Shenall Store</span>
+                    </div>
+                    <button type="button" onclick="closePromptPayCheckout()" aria-label="ปิดหน้าต่างชำระเงิน" class="w-8 h-8 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-300 flex items-center justify-center cursor-pointer hover:bg-slate-200 dark:hover:bg-zinc-700">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                </div>
+
+                <div class="flex items-center gap-3.5 py-1.5 mb-3">
+                    <div id="pp-app-icon" class="w-13 h-13 bg-slate-200 dark:bg-zinc-800 squircle flex items-center justify-center overflow-hidden text-2xl text-white shrink-0">📱</div>
+                    <div class="min-w-0 flex-1">
+                        <div id="pp-app-title" class="text-base font-extrabold text-slate-950 dark:text-white truncate">ชื่อแอป</div>
+                        <div id="pp-app-dev" class="text-xs font-medium text-slate-500 dark:text-zinc-400 truncate mt-0.5">ผู้พัฒนา</div>
+                    </div>
+                    <div id="pp-app-price" class="text-xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">฿0.00</div>
+                </div>
+
+                <div id="pp-setup-warning" class="hidden mb-4 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+                    ร้านค้ายังไม่ได้ตั้งค่าหมายเลข PromptPay สำหรับรับเงิน (แอดมินสามารถกรอกเบอร์มือถือหรือเลขบัตร PromptPay ได้ทันทีในหน้า Console)
+                </div>
+
+                <div id="pp-pending-banner" class="hidden mb-4 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                    <div class="font-bold mb-1">⏳ ส่งสลิปแล้ว · กำลังรอตรวจสอบยอดโอน</div>
+                    <div class="opacity-90 mb-2.5">เมื่อตรวจสอบสลิปผ่าน ระบบจะปลดล็อกให้ดาวน์โหลด APK ลงบัญชีของคุณทันที</div>
+                    <button type="button" onclick="refreshPromptPayOrderStatus()" class="w-full h-9 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer transition-colors">
+                        🔄 รีเฟรชสถานะการอนุมัติ
+                    </button>
+                </div>
+
+                <div id="pp-qr-container" class="hidden mb-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/70 border border-slate-900/[0.06] dark:border-white/[0.08] p-4 flex flex-col items-center text-center">
+                    <div class="bg-white p-2.5 rounded-2xl shadow-sm border border-slate-200 mb-3">
+                        <img id="pp-qr-img" src="" alt="PromptPay QR Code" class="w-44 h-44 object-contain">
+                    </div>
+                    <div class="text-xs font-bold text-slate-900 dark:text-white" id="pp-promptpay-name">Shenall Store</div>
+                    <div class="flex items-center gap-2 mt-1">
+                        <span class="text-xs font-mono text-slate-600 dark:text-zinc-300" id="pp-promptpay-id">-</span>
+                        <button type="button" onclick="copyPromptPayId()" class="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer">คัดลอกเลข</button>
+                    </div>
+                    <div class="text-[11px] text-slate-500 dark:text-zinc-400 mt-1.5">สแกนด้วยแอปธนาคารใดก็ได้ (ยอดเงินล็อกอัตโนมัติ)</div>
+                </div>
+
+                <div class="rounded-2xl bg-slate-50 dark:bg-zinc-800/70 border border-slate-900/[0.06] dark:border-white/[0.08] px-4 py-2.5 flex items-center justify-between gap-3 mb-4">
+                    <span class="text-xs text-slate-500 dark:text-zinc-400 shrink-0">บัญชีผู้ซื้อ</span>
+                    <span id="pp-buyer-email" class="text-xs font-bold text-slate-900 dark:text-white truncate">-</span>
+                </div>
+
+                <div id="pp-slip-upload-section" class="mb-4">
+                    <label for="pp-slip-input" class="block w-full rounded-2xl border-2 border-dashed border-slate-300 dark:border-zinc-700 hover:border-emerald-500 dark:hover:border-emerald-500 p-3.5 text-center cursor-pointer transition-colors bg-slate-50/70 dark:bg-zinc-800/40">
+                        <input type="file" id="pp-slip-input" accept="image/*" class="hidden" onchange="handlePromptPaySlipSelected(this)">
+                        <div id="pp-slip-empty" class="text-xs text-slate-600 dark:text-zinc-300 font-semibold">
+                            🧾 แตะเพื่อเลือกรูปสลิปโอนเงิน
+                        </div>
+                        <div id="pp-slip-preview-wrap" class="hidden flex items-center justify-center gap-3 text-left">
+                            <img id="pp-slip-preview-img" src="" alt="ตัวอย่างสลิป" class="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-zinc-700 shrink-0">
+                            <div class="min-w-0 flex-1">
+                                <div id="pp-slip-filename" class="text-xs font-bold text-slate-900 dark:text-white truncate">slip.jpg</div>
+                                <div class="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">พร้อมอัปโหลดเพื่อตรวจสอบ</div>
+                            </div>
+                        </div>
+                    </label>
+                </div>
+
+                <div id="pp-processing-status" class="hidden text-center text-xs font-bold text-emerald-600 dark:text-emerald-400 py-2 mb-2">
+                    กำลังอัปโหลดและตรวจสอบสลิป...
+                </div>
+
+                <button type="button" id="pp-submit-btn" onclick="handlePromptPaySlipSubmit()" class="w-full h-12 rounded-2xl btn-primary text-white font-bold text-sm shadow-md mb-2.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+                    อัปโหลดสลิปและยืนยันชำระเงิน
+                </button>
+                <button type="button" onclick="closePromptPayCheckout()" class="w-full h-11 rounded-2xl font-bold text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 text-sm cursor-pointer">
+                    ยกเลิก
+                </button>
+            </div>
+        </div>
+
+        <!-- PAYMENT HISTORY MODAL -->
+        <div id="paymentHistoryModal" class="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 hidden flex-col items-center justify-end sm:justify-center p-0 sm:p-4 opacity-0 transition-opacity duration-200">
+            <div class="bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 w-full max-w-md rounded-t-[28px] sm:rounded-[28px] shadow-2xl pt-5 pb-7 px-6 relative transform translate-y-10 transition-transform duration-200" id="paymentHistoryContent">
+                <div class="w-10 h-1 bg-slate-300 dark:bg-zinc-700 rounded-full mx-auto mb-4 sm:hidden"></div>
+                <h3 class="text-lg font-extrabold text-slate-950 dark:text-white mb-1 text-center">ประวัติการชำระเงินและแอปที่ซื้อ</h3>
+                <p class="text-xs text-slate-500 dark:text-zinc-400 text-center mb-4">รายการแอปที่ชำระเงินและปลดล็อกในบัญชีของคุณ</p>
+                <div id="paymentHistoryList" class="max-h-72 overflow-y-auto space-y-2.5 mb-5"></div>
+                <button type="button" onclick="closePaymentHistoryModal()" class="w-full h-11 rounded-2xl font-bold text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 text-sm cursor-pointer">ปิด</button>
+            </div>
+        </div>
+
         <!-- LANGUAGE MODAL -->
         <div id="languageModal" class="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 hidden flex-col items-center justify-end sm:justify-center p-0 sm:p-4 opacity-0 transition-opacity duration-200">
             <div class="bg-white dark:bg-zinc-900 border border-slate-900/10 dark:border-white/10 w-full max-w-md rounded-t-[28px] sm:rounded-[28px] shadow-2xl pt-5 pb-7 px-6 relative transform translate-y-10 transition-transform duration-200" id="languageModalContent">
@@ -697,10 +789,37 @@
 
             hydrateStoreApkBanner();
             const apiBase = getShenallApiBase();
+            let buyerEmail = '';
+            try {
+                const u = JSON.parse(localStorage.getItem('shenall_user') || 'null');
+                if (u && u.email && !u.isGuest && u.email !== 'guest@shenall.store') {
+                    buyerEmail = String(u.email).trim().toLowerCase();
+                }
+            } catch {}
+
             let loadedApps = null;
             try {
-                const response = await fetch(`${apiBase}/api/apps`, { cache: 'no-store' });
-                if (response.ok) {
+                const appsQuery = new URLSearchParams({ scope: 'store' });
+                if (buyerEmail) appsQuery.set('buyerEmail', buyerEmail);
+                const requests = [
+                    fetch(`${apiBase}/api/apps?${appsQuery.toString()}`, { cache: 'no-store' }),
+                    fetch(`${apiBase}/api/payments/config`, { cache: 'no-store' }).catch(() => null),
+                    buyerEmail
+                        ? fetch(`${apiBase}/api/purchases?email=${encodeURIComponent(buyerEmail)}`, { cache: 'no-store' }).catch(() => null)
+                        : Promise.resolve(null),
+                ];
+                const [response, payConfigRes, purchasesRes] = await Promise.all(requests);
+                if (payConfigRes && payConfigRes.ok) {
+                    window.shenallPaymentConfig = await payConfigRes.json().catch(() => null);
+                }
+                if (purchasesRes && purchasesRes.ok) {
+                    const pData = await purchasesRes.json().catch(() => []);
+                    if (Array.isArray(pData)) window.userPurchases = pData;
+                } else if (!buyerEmail) {
+                    window.userPurchases = [];
+                }
+
+                if (response && response.ok) {
                     const ct = (response.headers.get('content-type') || '').toLowerCase();
                     if (ct.includes('application/json')) {
                         const data = await response.json();

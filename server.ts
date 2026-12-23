@@ -19,6 +19,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import AppInfoParser from 'app-info-parser';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import QRCode from 'qrcode';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -128,6 +129,27 @@ interface UserProfile {
   sub?: string;
   isAdmin?: boolean;
   storeId?: string;
+}
+
+interface PurchaseRecord {
+  id: string;
+  appId: string;
+  appName: string;
+  packageName: string;
+  developer: string;
+  iconUrl?: string;
+  buyerEmail: string;
+  buyerName: string;
+  amount: number;
+  currency: string;
+  paymentMethod: string;
+  transactionId: string;
+  transRef?: string;
+  slipUrl?: string;
+  status: 'paid' | 'pending_verification' | 'rejected';
+  verifiedBy?: string;
+  rejectionReason?: string;
+  purchasedAt: string;
 }
 
 // --- Optional Real Firebase Admin (Firestore "store") ---
@@ -1306,6 +1328,7 @@ const appsStore: StoreApp[] = [];
 const developersStore = new Map<string, DeveloperProfile>();
 const usersStore = new Map<string, UserProfile>();
 const payoutsStore: PayoutRecord[] = [];
+const purchasesStore: PurchaseRecord[] = [];
 interface AppReviewItem {
   id: string;
   appId: string;
@@ -1603,13 +1626,201 @@ async function startServer() {
     return next;
   };
 
+  const ENV_PROMPTPAY_ID = cleanEnvVal(process.env.PROMPTPAY_ID);
+  const ENV_PROMPTPAY_ACCOUNT_NAME = cleanEnvVal(process.env.PROMPTPAY_ACCOUNT_NAME) || 'Shenall Store';
+  const SLIPOK_API_URL = cleanEnvVal(process.env.SLIPOK_API_URL);
+  const SLIPOK_API_KEY = cleanEnvVal(process.env.SLIPOK_API_KEY);
+  const EASYSLIP_API_KEY = cleanEnvVal(process.env.EASYSLIP_API_KEY);
+
+  let storedPromptPayId = ENV_PROMPTPAY_ID;
+  let storedPromptPayName = ENV_PROMPTPAY_ACCOUNT_NAME;
+
+  const loadPaymentSettings = async () => {
+    if (!db) return;
+    try {
+      const snap = await db.collection('system').doc('payment_settings').get();
+      if (snap.exists) {
+        const data = snap.data() as { promptPayId?: string; promptPayName?: string };
+        if (typeof data.promptPayId === 'string' && data.promptPayId.trim()) {
+          storedPromptPayId = data.promptPayId.trim();
+        }
+        if (typeof data.promptPayName === 'string' && data.promptPayName.trim()) {
+          storedPromptPayName = data.promptPayName.trim();
+        }
+      }
+    } catch (err) {
+      console.warn('Load payment_settings warning:', (err as Error).message);
+    }
+  };
+
+  const getEffectivePromptPaySettings = () => ({
+    promptPayId: (storedPromptPayId || ENV_PROMPTPAY_ID || '').trim(),
+    promptPayName: (storedPromptPayName || ENV_PROMPTPAY_ACCOUNT_NAME || 'Shenall Store').trim(),
+    autoSlipVerify: Boolean((SLIPOK_API_URL && SLIPOK_API_KEY) || EASYSLIP_API_KEY),
+  });
+
+  const isAdminEmail = (email?: string): boolean => {
+    const clean = String(email || '').trim().toLowerCase();
+    if (!clean) return false;
+    const adminList = [
+      'zeegodstudio04@gmail.com',
+      ...(process.env.ADMIN_EMAILS || '')
+        .split(',')
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean),
+    ];
+    return adminList.includes(clean);
+  };
+
+  // Standard Thai EMVCo PromptPay QR Payload + CRC16-CCITT (0xFFFF, poly 0x1021)
+  const crc16Ccitt = (input: string): string => {
+    let crc = 0xffff;
+    for (let i = 0; i < input.length; i++) {
+      crc ^= input.charCodeAt(i) << 8;
+      for (let j = 0; j < 8; j++) {
+        if ((crc & 0x8000) !== 0) {
+          crc = ((crc << 1) ^ 0x1021) & 0xffff;
+        } else {
+          crc = (crc << 1) & 0xffff;
+        }
+      }
+    }
+    return crc.toString(16).toUpperCase().padStart(4, '0');
+  };
+
+  const tlvTag = (id: string, value: string): string => {
+    const len = String(value.length).padStart(2, '0');
+    return `${id}${len}${value}`;
+  };
+
+  const buildPromptPayPayload = (rawTarget: string, amountBaht: number): string => {
+    const digits = rawTarget.replace(/[^0-9]/g, '');
+    if (!digits) {
+      throw new Error('PromptPay ID ไม่ถูกต้อง');
+    }
+    let subTag = '';
+    if (digits.length === 10 && digits.startsWith('0')) {
+      // Mobile number -> 0066 + 9 digits
+      subTag = tlvTag('01', `0066${digits.slice(1)}`);
+    } else if (digits.length === 11 && digits.startsWith('66')) {
+      subTag = tlvTag('01', `00${digits}`);
+    } else if (digits.length === 13) {
+      // National ID / Tax ID
+      subTag = tlvTag('02', digits);
+    } else if (digits.length === 15) {
+      // e-Wallet ID
+      subTag = tlvTag('03', digits);
+    } else {
+      throw new Error('รองรับเบอร์มือถือ 10 หลัก, เลขบัตร/นิติบุคคล 13 หลัก หรือ e-Wallet 15 หลัก');
+    }
+
+    const merchantInfo = tlvTag('00', 'A000000677010111') + subTag;
+    const formattedAmount = amountBaht.toFixed(2);
+    const bodyWithoutCrc =
+      tlvTag('00', '01') +
+      tlvTag('01', amountBaht > 0 ? '12' : '11') +
+      tlvTag('29', merchantInfo) +
+      tlvTag('53', '764') +
+      (amountBaht > 0 ? tlvTag('54', formattedAmount) : '') +
+      tlvTag('58', 'TH') +
+      '6304';
+
+    return bodyWithoutCrc + crc16Ccitt(bodyWithoutCrc);
+  };
+
+  const isValidSlipUrl = (rawUrl: string): boolean => {
+    const clean = rawUrl.trim();
+    if (!clean) return false;
+    if (clean.startsWith('/api/mock-files/')) return true;
+    try {
+      const u = new URL(clean);
+      return u.protocol === 'https:' || u.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  };
+
+  const isPaidStoreApp = (app: Partial<StoreApp> & Record<string, unknown>): boolean => {
+    const price = Number(app.price || 0);
+    return app.priceType === 'paid' && Number.isFinite(price) && price > 0;
+  };
+
+  const getUserPurchasesList = async (buyerEmail: string): Promise<PurchaseRecord[]> => {
+    const cleanEmail = String(buyerEmail || '').trim().toLowerCase();
+    if (!cleanEmail || cleanEmail === 'guest@shenall.store') return [];
+    if (db) {
+      const snap = await db.collection('purchases').where('buyerEmail', '==', cleanEmail).get();
+      const rows: PurchaseRecord[] = [];
+      snap.forEach((doc) => {
+        rows.push({ id: doc.id, ...(doc.data() as Omit<PurchaseRecord, 'id'>) });
+      });
+      rows.sort((a, b) => String(b.purchasedAt || '').localeCompare(String(a.purchasedAt || '')));
+      return rows;
+    }
+    return purchasesStore
+      .filter((p) => String(p.buyerEmail || '').trim().toLowerCase() === cleanEmail)
+      .sort((a, b) => String(b.purchasedAt || '').localeCompare(String(a.purchasedAt || '')));
+  };
+
+  const hasPurchasedRecord = (
+    purchases: PurchaseRecord[],
+    app: { id?: string; package?: string; name?: string }
+  ): boolean => {
+    const appId = String(app.id || '').trim();
+    const pkg = String(app.package || '').trim();
+    return purchases.some(
+      (p) =>
+        p.status === 'paid' &&
+        ((appId && p.appId === appId) || (pkg && p.packageName === pkg))
+    );
+  };
+
+  const redactUnpurchasedPaidApp = (
+    app: Record<string, unknown>,
+    purchased: boolean
+  ): Record<string, unknown> => {
+    if (!isPaidStoreApp(app)) return app;
+    if (purchased) {
+      return { ...app, isPurchased: true };
+    }
+    const next: Record<string, unknown> = {
+      ...app,
+      isPurchased: false,
+      requiresPurchase: true,
+      apkUrl: '',
+    };
+    delete next.patch;
+    if (next.downloads && typeof next.downloads === 'object') {
+      const dl = next.downloads as Record<string, { url?: string; size?: string }>;
+      const masked: Record<string, { url: string; size?: string }> = {};
+      for (const k of Object.keys(dl)) {
+        if (dl[k]) {
+          masked[k] = { ...dl[k], url: '' };
+        }
+      }
+      next.downloads = masked;
+    }
+    return next;
+  };
+
   // --- Apps CRUD ---
-  app.get('/api/apps', async (_req: Request, res: Response) => {
+  app.get('/api/apps', async (req: Request, res: Response) => {
+    const scope = String(req.query.scope || '').trim().toLowerCase();
+    const buyerEmail = String(req.query.buyerEmail || '').trim().toLowerCase();
     if (db) {
       try {
         const snapshot = await db.collection('apps').get();
+        const purchases = scope === 'store' && buyerEmail ? await getUserPurchasesList(buyerEmail) : [];
         const apps: Record<string, unknown>[] = [];
-        snapshot.forEach((doc) => apps.push(repairAppMediaUrls({ id: doc.id, ...doc.data() })));
+        snapshot.forEach((doc) => {
+          const item = repairAppMediaUrls({ id: doc.id, ...doc.data() });
+          if (scope === 'store') {
+            const owned = hasPurchasedRecord(purchases, item as { id?: string; package?: string });
+            apps.push(redactUnpurchasedPaidApp(item, owned));
+          } else {
+            apps.push(item);
+          }
+        });
         res.json(apps);
         return;
       } catch (err) {
@@ -1619,6 +1830,571 @@ async function startServer() {
       }
     }
     res.status(503).json({ error: 'ไม่สามารถเชื่อมต่อข้อมูลสโตร์ได้ กรุณาลองใหม่อีกครั้ง' });
+  });
+
+  app.get('/api/payments/config', (_req: Request, res: Response) => {
+    const cfg = getEffectivePromptPaySettings();
+    res.json({
+      promptPayConfigured: Boolean(cfg.promptPayId),
+      promptPayId: cfg.promptPayId,
+      promptPayName: cfg.promptPayName,
+      autoSlipVerify: cfg.autoSlipVerify,
+      currency: 'THB',
+      countryCode: 'TH',
+    });
+  });
+
+  app.post('/api/admin/payment-settings', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        adminEmail?: string;
+        promptPayId?: string;
+        promptPayName?: string;
+      };
+      if (!isAdminEmail(body.adminEmail)) {
+        res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้นที่ตั้งค่าบัญชีรับเงินร้านค้าได้' });
+        return;
+      }
+      const nextId = String(body.promptPayId || '').replace(/[^0-9]/g, '');
+      const nextName = String(body.promptPayName || '').trim() || 'Shenall Store';
+      if (!nextId || ![10, 11, 13, 15].includes(nextId.length)) {
+        res.status(400).json({ error: 'กรุณากรอกเบอร์ PromptPay (10 หลัก) หรือเลขบัตร/นิติบุคคล (13 หลัก) ให้ถูกต้อง' });
+        return;
+      }
+      // Validate payload construction
+      buildPromptPayPayload(nextId, 1);
+
+      storedPromptPayId = nextId;
+      storedPromptPayName = nextName;
+      if (db) {
+        await db.collection('system').doc('payment_settings').set(
+          {
+            promptPayId: nextId,
+            promptPayName: nextName,
+            updatedBy: String(body.adminEmail || '').trim().toLowerCase(),
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+      res.json({ success: true, ...getEffectivePromptPaySettings(), promptPayConfigured: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message || 'บันทึกการตั้งค่า PromptPay ไม่สำเร็จ' });
+    }
+  });
+
+  app.get('/api/payments/promptpay-qr', async (req: Request, res: Response) => {
+    try {
+      const appIdOrPkg = String(req.query.appId || '').trim();
+      const cfg = getEffectivePromptPaySettings();
+      if (!cfg.promptPayId) {
+        res.status(503).json({
+          error: 'ร้านค้ายังไม่ได้ตั้งค่าเบอร์/เลข PromptPay สำหรับรับชำระเงิน (แอดมินสามารถตั้งค่าได้ในหน้า Console)',
+          setupRequired: true,
+        });
+        return;
+      }
+      const allApps = await getAllAppsList();
+      const target = allApps.find(
+        (a) => a.id === appIdOrPkg || a.package === appIdOrPkg || a.name === appIdOrPkg
+      );
+      if (!target) {
+        res.status(404).json({ error: 'ไม่พบแอปพลิเคชันนี้' });
+        return;
+      }
+      const price = Number(target.price || 0);
+      if (!isPaidStoreApp(target as unknown as Record<string, unknown>)) {
+        res.status(400).json({ error: 'แอปนี้เปิดให้ดาวน์โหลดฟรี' });
+        return;
+      }
+
+      const payload = buildPromptPayPayload(cfg.promptPayId, price);
+      const qrDataUrl = await QRCode.toDataURL(payload, {
+        width: 520,
+        margin: 2,
+        color: {
+          dark: '#0f172a',
+          light: '#ffffff',
+        },
+      });
+
+      res.json({
+        appId: target.id,
+        appName: target.name,
+        amount: price,
+        currency: 'THB',
+        promptPayId: cfg.promptPayId,
+        promptPayName: cfg.promptPayName,
+        autoSlipVerify: cfg.autoSlipVerify,
+        payload,
+        qrDataUrl,
+      });
+    } catch (err) {
+      console.error('GET /api/payments/promptpay-qr error:', err);
+      res.status(500).json({ error: (err as Error).message || 'สร้าง QR PromptPay ไม่สำเร็จ' });
+    }
+  });
+
+  app.get('/api/purchases', async (req: Request, res: Response) => {
+    const email = String(req.query.email || '').trim().toLowerCase();
+    if (!email || email === 'guest@shenall.store') {
+      res.json([]);
+      return;
+    }
+    try {
+      const list = await getUserPurchasesList(email);
+      res.json(list);
+    } catch (err) {
+      console.error('GET /api/purchases error:', err);
+      res.status(500).json({ error: 'Failed to load purchases' });
+    }
+  });
+
+  app.get('/api/apps/:id/download-url', async (req: Request, res: Response) => {
+    const { id } = req.params;
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const arch = String(req.query.arch || 'arm64').trim();
+    try {
+      const allApps = await getAllAppsList();
+      const target = allApps.find((a) => a.id === id || a.package === id || a.name === id);
+      if (!target) {
+        res.status(404).json({ error: 'ไม่พบแอปพลิเคชันนี้' });
+        return;
+      }
+      const repaired = repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp;
+      if (isPaidStoreApp(repaired as unknown as Record<string, unknown>)) {
+        if (!email || email === 'guest@shenall.store') {
+          res.status(401).json({
+            error: 'กรุณาเข้าสู่ระบบ VeloID และชำระเงินก่อนดาวน์โหลดแอปนี้',
+            requiresLogin: true,
+            requiresPurchase: true,
+            price: Number(repaired.price || 0),
+          });
+          return;
+        }
+        const purchases = await getUserPurchasesList(email);
+        if (!hasPurchasedRecord(purchases, repaired)) {
+          const hasPending = purchases.some(
+            (p) =>
+              p.status === 'pending_verification' &&
+              (p.appId === repaired.id || (repaired.package && p.packageName === repaired.package))
+          );
+          res.status(402).json({
+            error: hasPending
+              ? 'คำสั่งซื้อของคุณกำลังรอตรวจสอบสลิป กรุณารอสักครู่แล้วกดรีเฟรชสถานะ'
+              : 'แอปนี้มีค่าใช้จ่าย กรุณาสแกนจ่าย PromptPay และแนบสลิปก่อนดาวน์โหลด',
+            requiresPurchase: true,
+            pendingVerification: hasPending,
+            price: Number(repaired.price || 0),
+          });
+          return;
+        }
+      }
+
+      const downloadsMap = repaired.downloads as Record<string, ArchDownload | undefined> | undefined;
+      const resolvedUrl =
+        (downloadsMap && downloadsMap[arch]?.url) ||
+        repaired.apkUrl ||
+        (downloadsMap && (downloadsMap.arm64?.url || downloadsMap.arm32?.url || downloadsMap.emu?.url)) ||
+        '';
+      if (!resolvedUrl) {
+        res.status(404).json({ error: 'ไม่พบไฟล์ APK สำหรับดาวน์โหลด' });
+        return;
+      }
+      res.json({ url: resolvedUrl });
+    } catch (err) {
+      console.error('GET /api/apps/:id/download-url error:', err);
+      res.status(500).json({ error: 'ตรวจสอบสิทธิ์ดาวน์โหลดไม่สำเร็จ' });
+    }
+  });
+
+  app.post('/api/purchases/promptpay-slip', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        appId?: string;
+        buyerEmail?: string;
+        buyerName?: string;
+        slipUrl?: string;
+      };
+      const appIdOrPkg = String(body.appId || '').trim();
+      const buyerEmail = String(body.buyerEmail || '').trim().toLowerCase();
+      const buyerName = String(body.buyerName || '').trim() || 'Shenall User';
+      const slipUrl = String(body.slipUrl || '').trim();
+
+      if (!appIdOrPkg) {
+        res.status(400).json({ error: 'ไม่พบรหัสแอปพลิเคชัน' });
+        return;
+      }
+      if (!buyerEmail || buyerEmail === 'guest@shenall.store') {
+        res.status(401).json({ error: 'กรุณาเข้าสู่ระบบด้วย VeloID ก่อนชำระเงิน' });
+        return;
+      }
+      if (!isValidSlipUrl(slipUrl)) {
+        res.status(400).json({ error: 'กรุณาอัปโหลดรูปภาพสลิปโอนเงินที่ถูกต้องก่อนยืนยัน' });
+        return;
+      }
+
+      const cfg = getEffectivePromptPaySettings();
+      if (!cfg.promptPayId) {
+        res.status(503).json({
+          error: 'ร้านค้ายังไม่ได้ตั้งค่าเบอร์/เลข PromptPay สำหรับรับเงิน',
+          setupRequired: true,
+        });
+        return;
+      }
+
+      const allApps = await getAllAppsList();
+      const target = allApps.find(
+        (a) => a.id === appIdOrPkg || a.package === appIdOrPkg || a.name === appIdOrPkg
+      );
+      if (!target) {
+        res.status(404).json({ error: 'ไม่พบแอปพลิเคชันในระบบ' });
+        return;
+      }
+
+      const repaired = repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp;
+      const price = Number(repaired.price || 0);
+      if (!isPaidStoreApp(repaired as unknown as Record<string, unknown>)) {
+        res.json({
+          success: true,
+          freeApp: true,
+          status: 'paid',
+          downloadUrl: repaired.apkUrl || '',
+        });
+        return;
+      }
+
+      const existingPurchases = await getUserPurchasesList(buyerEmail);
+      const alreadyPaid = existingPurchases.find(
+        (p) => p.status === 'paid' && (p.appId === repaired.id || (repaired.package && p.packageName === repaired.package))
+      );
+      if (alreadyPaid) {
+        res.json({
+          success: true,
+          alreadyOwned: true,
+          status: 'paid',
+          purchase: alreadyPaid,
+          downloadUrl: repaired.apkUrl || '',
+        });
+        return;
+      }
+
+      let orderStatus: PurchaseRecord['status'] = 'pending_verification';
+      let transRef = '';
+      let verifiedBy = '';
+
+      // Optional real auto-verification with SlipOK / EasySlip if configured on server
+      if (SLIPOK_API_URL && SLIPOK_API_KEY) {
+        try {
+          const fullSlipUrl = slipUrl.startsWith('/') ? `${req.protocol}://${req.get('host')}${slipUrl}` : slipUrl;
+          const verifyRes = await fetch(SLIPOK_API_URL, {
+            method: 'POST',
+            headers: {
+              'x-authorization': SLIPOK_API_KEY,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ url: fullSlipUrl, amount: price, log: true }),
+          });
+          const vData = (await verifyRes.json()) as {
+            success?: boolean;
+            message?: string;
+            data?: { amount?: number; transRef?: string; receiver?: { proxy?: { value?: string } } };
+          };
+          if (!verifyRes.ok || !vData.success || !vData.data) {
+            res.status(400).json({ error: vData.message || 'ตรวจสอบสลิปผ่าน SlipOK ไม่ผ่าน กรุณาตรวจสอบรูปสลิปและยอดโอนอีกครั้ง' });
+            return;
+          }
+          const paidAmt = Number(vData.data.amount || 0);
+          if (paidAmt + 0.01 < price) {
+            res.status(400).json({ error: `ยอดเงินในสลิป (฿${paidAmt.toFixed(2)}) น้อยกว่าราคาแอป (฿${price.toFixed(2)})` });
+            return;
+          }
+          transRef = String(vData.data.transRef || '').trim();
+          if (transRef) {
+            if (db) {
+              const dup = await db.collection('purchases').where('transRef', '==', transRef).limit(1).get();
+              if (!dup.empty) {
+                res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' });
+                return;
+              }
+            } else if (purchasesStore.some((p) => p.transRef === transRef && p.status === 'paid')) {
+              res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' });
+              return;
+            }
+          }
+          orderStatus = 'paid';
+          verifiedBy = 'SlipOK Auto-Verify';
+        } catch (err) {
+          console.warn('SlipOK auto-verify error, falling back to manual admin check:', (err as Error).message);
+        }
+      } else if (EASYSLIP_API_KEY) {
+        try {
+          let slipBuf: Buffer | null = null;
+          let slipMime = 'image/jpeg';
+
+          if (slipUrl.startsWith('/api/mock-files/')) {
+            const key = sanitizeAssetKey(decodeURIComponent(slipUrl.replace('/api/mock-files/', '')));
+            if (key) {
+              const localPath = path.join(LOCAL_UPLOAD_DIR, key);
+              if (fs.existsSync(localPath)) {
+                slipBuf = await fs.promises.readFile(localPath);
+                const ext = path.extname(key).toLowerCase();
+                slipMime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+              } else {
+                const restored = await loadFallbackAssetFromFirestore(key);
+                if (restored && fs.existsSync(localPath)) {
+                  slipBuf = await fs.promises.readFile(localPath);
+                  slipMime = restored.contentType || 'image/jpeg';
+                }
+              }
+            }
+          }
+
+          if (!slipBuf) {
+            const fullSlipUrl = slipUrl.startsWith('/') ? `${req.protocol}://${req.get('host')}${slipUrl}` : slipUrl;
+            const imgRes = await fetch(fullSlipUrl);
+            if (imgRes.ok) {
+              slipBuf = Buffer.from(await imgRes.arrayBuffer());
+              slipMime = imgRes.headers.get('content-type') || 'image/jpeg';
+            }
+          }
+
+          if (slipBuf && slipBuf.length > 0) {
+            let paidAmt = 0;
+            let verifiedOk = false;
+
+            // Primary: EasySlip API v2 (POST /v2/verify/bank)
+            const v2Res = await fetch('https://api.easyslip.com/v2/verify/bank', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${EASYSLIP_API_KEY}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                base64: slipBuf.toString('base64'),
+                matchAmount: price,
+                checkDuplicate: true,
+              }),
+            });
+
+            if (v2Res.status === 401 || v2Res.status === 403 || v2Res.status === 404) {
+              // Fallback: EasySlip API v1 (POST multipart/form-data /v1/verify)
+              const form = new FormData();
+              form.append('file', new Blob([new Uint8Array(slipBuf)], { type: slipMime }), 'slip.jpg');
+              const v1Res = await fetch('https://api.easyslip.com/v1/verify', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${EASYSLIP_API_KEY}` },
+                body: form,
+              });
+              const v1Data = (await v1Res.json().catch(() => ({}))) as {
+                status?: number;
+                message?: string;
+                data?: { transRef?: string; amount?: { amount?: number } };
+              };
+              if (!v1Res.ok || v1Data.status !== 200 || !v1Data.data) {
+                res.status(400).json({ error: v1Data.message || 'ตรวจสอบสลิปผ่าน EasySlip ไม่ผ่าน กรุณาตรวจสอบรูปสลิปอีกครั้ง' });
+                return;
+              }
+              paidAmt = Number(v1Data.data.amount?.amount || 0);
+              transRef = String(v1Data.data.transRef || '').trim();
+              verifiedOk = true;
+            } else {
+              const v2Data = (await v2Res.json().catch(() => ({}))) as {
+                success?: boolean;
+                message?: string;
+                data?: {
+                  isDuplicate?: boolean;
+                  isAmountMatched?: boolean;
+                  amountInSlip?: number;
+                  rawSlip?: { transRef?: string; amount?: { amount?: number } };
+                };
+              };
+              if (!v2Res.ok || !v2Data.success || !v2Data.data) {
+                res.status(400).json({ error: v2Data.message || 'ตรวจสอบสลิปผ่าน EasySlip ไม่ผ่าน กรุณาตรวจสอบรูปสลิปอีกครั้ง' });
+                return;
+              }
+              if (v2Data.data.isDuplicate) {
+                res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว (ตรวจพบสลิปซ้ำ)' });
+                return;
+              }
+              paidAmt = Number(v2Data.data.amountInSlip ?? v2Data.data.rawSlip?.amount?.amount ?? 0);
+              if (v2Data.data.isAmountMatched === false) {
+                res.status(400).json({ error: `ยอดเงินในสลิป (฿${paidAmt.toFixed(2)}) ไม่ตรงกับราคาแอป (฿${price.toFixed(2)})` });
+                return;
+              }
+              transRef = String(v2Data.data.rawSlip?.transRef || '').trim();
+              verifiedOk = true;
+            }
+
+            if (verifiedOk) {
+              if (paidAmt + 0.01 < price) {
+                res.status(400).json({ error: `ยอดเงินในสลิป (฿${paidAmt.toFixed(2)}) น้อยกว่าราคาแอป (฿${price.toFixed(2)})` });
+                return;
+              }
+              if (transRef) {
+                if (db) {
+                  const dup = await db.collection('purchases').where('transRef', '==', transRef).limit(1).get();
+                  if (!dup.empty) {
+                    res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' });
+                    return;
+                  }
+                } else if (purchasesStore.some((p) => p.transRef === transRef && p.status === 'paid')) {
+                  res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' });
+                  return;
+                }
+              }
+              orderStatus = 'paid';
+              verifiedBy = 'EasySlip Auto-Verify';
+            }
+          }
+        } catch (err) {
+          console.warn('EasySlip auto-verify error, falling back to manual admin check:', (err as Error).message);
+        }
+      }
+
+      const purchasePayload: Omit<PurchaseRecord, 'id'> = {
+        appId: repaired.id,
+        appName: repaired.name,
+        packageName: repaired.package || '',
+        developer: repaired.developer || 'Shenall Developer',
+        iconUrl: repaired.iconUrl || '',
+        buyerEmail,
+        buyerName,
+        amount: price,
+        currency: 'THB',
+        paymentMethod: 'PromptPay QR',
+        transactionId: `pp_${Date.now()}`,
+        transRef,
+        slipUrl,
+        status: orderStatus,
+        verifiedBy,
+        purchasedAt: new Date().toISOString(),
+      };
+
+      let savedPurchase: PurchaseRecord;
+      if (db) {
+        const docRef = await db.collection('purchases').add({
+          ...purchasePayload,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        savedPurchase = { id: docRef.id, ...purchasePayload };
+        if (orderStatus === 'paid') {
+          await db.collection('apps').doc(repaired.id).update({
+            grossRevenue: FieldValue.increment(price),
+          }).catch(() => {});
+        }
+      } else {
+        savedPurchase = { id: `pur-${Date.now()}`, ...purchasePayload };
+        purchasesStore.unshift(savedPurchase);
+        if (orderStatus === 'paid') {
+          const appIdx = appsStore.findIndex((a) => a.id === repaired.id);
+          if (appIdx !== -1) {
+            appsStore[appIdx].grossRevenue = Number(appsStore[appIdx].grossRevenue || 0) + price;
+          }
+        }
+      }
+
+      res.status(201).json({
+        success: true,
+        status: orderStatus,
+        purchase: savedPurchase,
+        downloadUrl: orderStatus === 'paid' ? (repaired.apkUrl || '') : '',
+      });
+    } catch (err) {
+      console.error('POST /api/purchases/promptpay-slip error:', err);
+      res.status(500).json({ error: 'เกิดข้อผิดพลาดในการบันทึกสลิปชำระเงิน', details: (err as Error).message });
+    }
+  });
+
+  app.get('/api/admin/purchases', async (req: Request, res: Response) => {
+    const adminEmail = String(req.query.adminEmail || '').trim().toLowerCase();
+    if (!isAdminEmail(adminEmail)) {
+      res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้น' });
+      return;
+    }
+    try {
+      let rows: PurchaseRecord[] = [];
+      if (db) {
+        const snap = await db.collection('purchases').get();
+        snap.forEach((doc) => {
+          rows.push({ id: doc.id, ...(doc.data() as Omit<PurchaseRecord, 'id'>) });
+        });
+      } else {
+        rows = [...purchasesStore];
+      }
+      rows.sort((a, b) => {
+        if (a.status === 'pending_verification' && b.status !== 'pending_verification') return -1;
+        if (b.status === 'pending_verification' && a.status !== 'pending_verification') return 1;
+        return String(b.purchasedAt || '').localeCompare(String(a.purchasedAt || ''));
+      });
+      res.json(rows);
+    } catch (err) {
+      res.status(500).json({ error: 'โหลดรายการสลิปไม่สำเร็จ', details: (err as Error).message });
+    }
+  });
+
+  app.post('/api/admin/purchases/:id/review', async (req: Request, res: Response) => {
+    try {
+      const { id } = req.params;
+      const body = (req.body || {}) as {
+        adminEmail?: string;
+        decision?: 'approve' | 'reject';
+        reason?: string;
+      };
+      if (!isAdminEmail(body.adminEmail)) {
+        res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้นที่อนุมัติหรือปฏิเสธสลิปได้' });
+        return;
+      }
+      const decision = body.decision === 'reject' ? 'reject' : 'approve';
+      const nextStatus: PurchaseRecord['status'] = decision === 'approve' ? 'paid' : 'rejected';
+      const adminClean = String(body.adminEmail || '').trim().toLowerCase();
+
+      if (db) {
+        const docRef = db.collection('purchases').doc(id);
+        const snap = await docRef.get();
+        if (!snap.exists) {
+          res.status(404).json({ error: 'ไม่พบคำสั่งซื้อนี้' });
+          return;
+        }
+        const existing = snap.data() as PurchaseRecord;
+        const wasPaid = existing.status === 'paid';
+        await docRef.update({
+          status: nextStatus,
+          verifiedBy: adminClean,
+          rejectionReason: decision === 'reject' ? String(body.reason || 'สลิปไม่ถูกต้องหรือไม่พบยอดเงินเข้า').trim() : '',
+          reviewedAt: new Date().toISOString(),
+        });
+        if (decision === 'approve' && !wasPaid && existing.appId) {
+          await db.collection('apps').doc(existing.appId).update({
+            grossRevenue: FieldValue.increment(Number(existing.amount || 0)),
+          }).catch(() => {});
+        }
+        res.json({ success: true, id, status: nextStatus });
+        return;
+      }
+
+      const idx = purchasesStore.findIndex((p) => p.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'ไม่พบคำสั่งซื้อนี้' });
+        return;
+      }
+      const wasPaid = purchasesStore[idx].status === 'paid';
+      purchasesStore[idx] = {
+        ...purchasesStore[idx],
+        status: nextStatus,
+        verifiedBy: adminClean,
+        rejectionReason: decision === 'reject' ? String(body.reason || 'สลิปไม่ถูกต้องหรือไม่พบยอดเงินเข้า').trim() : '',
+      };
+      if (decision === 'approve' && !wasPaid) {
+        const appIdx = appsStore.findIndex((a) => a.id === purchasesStore[idx].appId);
+        if (appIdx !== -1) {
+          appsStore[appIdx].grossRevenue = Number(appsStore[appIdx].grossRevenue || 0) + Number(purchasesStore[idx].amount || 0);
+        }
+      }
+      res.json({ success: true, id, status: nextStatus });
+    } catch (err) {
+      res.status(500).json({ error: 'ดำเนินการไม่สำเร็จ', details: (err as Error).message });
+    }
   });
 
   app.post('/api/apps', async (req: Request, res: Response) => {
@@ -3278,6 +4054,7 @@ async function startServer() {
 
   await loadAIManagerConfig();
   await loadAllAIAgentStates();
+  await loadPaymentSettings();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Shenall Store server running on http://0.0.0.0:${PORT}`);
