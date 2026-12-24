@@ -2583,6 +2583,8 @@ async function startDownloadFlow(titleOverride = null, sizeOverride = null) {
 
 let promptPayCheckoutApp = null;
 let promptPayCurrentId = '';
+let promptPayCurrentQrDataUrl = '';
+let promptPayCurrentQrFileName = 'PromptPay-QR.png';
 let selectedPromptPaySlipFile = null;
 
 async function ensurePaymentConfigLoaded() {
@@ -2665,6 +2667,8 @@ async function openPromptPayCheckout(appObj) {
 
     promptPayCheckoutApp = appObj;
     promptPayCurrentId = '';
+    promptPayCurrentQrDataUrl = '';
+    promptPayCurrentQrFileName = 'PromptPay-QR.png';
     resetPromptPaySlipPicker();
 
     const userStr = localStorage.getItem('shenall_user');
@@ -2689,6 +2693,7 @@ async function openPromptPayCheckout(appObj) {
     const pendingEl = document.getElementById('pp-pending-banner');
     const qrContainer = document.getElementById('pp-qr-container');
     const qrImg = document.getElementById('pp-qr-img');
+    const qrSavedNote = document.getElementById('pp-qr-saved-note');
     const ppNameEl = document.getElementById('pp-promptpay-name');
     const ppIdEl = document.getElementById('pp-promptpay-id');
     const procEl = document.getElementById('pp-processing-status');
@@ -2701,6 +2706,7 @@ async function openPromptPayCheckout(appObj) {
     if (procEl) procEl.classList.add('hidden');
     if (warnEl) warnEl.classList.add('hidden');
     if (qrContainer) qrContainer.classList.add('hidden');
+    if (qrSavedNote) qrSavedNote.classList.add('hidden');
 
     const isPending = isAppPendingVerification(appObj);
     if (pendingEl) pendingEl.classList.toggle('hidden', !isPending);
@@ -2722,14 +2728,66 @@ async function openPromptPayCheckout(appObj) {
             return;
         }
         promptPayCurrentId = data.promptPayId || '';
+        promptPayCurrentQrDataUrl = data.qrDataUrl;
+        const safeKey = String(appObj.package || appObj.id || appObj.name || 'app')
+            .replace(/[^a-zA-Z0-9._-]/g, '_')
+            .replace(/^_+|_+$/g, '') || 'shenall_app';
+        const priceTag = Number(data.amount ?? appObj.price ?? 0).toFixed(2).replace(/\.00$/, '');
+        promptPayCurrentQrFileName = `PromptPay_${safeKey}_${priceTag}THB.png`;
+
         if (qrImg) qrImg.src = data.qrDataUrl;
         if (ppNameEl) ppNameEl.innerText = data.promptPayName || 'Shenall Store';
         if (ppIdEl) ppIdEl.innerText = promptPayCurrentId;
         if (qrContainer) qrContainer.classList.remove('hidden');
         if (submitBtn) submitBtn.disabled = false;
+
+        downloadPromptPayQr(true);
     } catch {
         if (warnEl) warnEl.classList.remove('hidden');
         if (submitBtn) submitBtn.disabled = true;
+    }
+}
+
+function downloadPromptPayQr(isAuto = false) {
+    if (!promptPayCurrentQrDataUrl) return;
+    const fileName = promptPayCurrentQrFileName || 'PromptPay-QR.png';
+    try {
+        let downloadHref = promptPayCurrentQrDataUrl;
+        let revokeAfter = false;
+        if (promptPayCurrentQrDataUrl.startsWith('data:image/')) {
+            const parts = promptPayCurrentQrDataUrl.split(',');
+            const mimeMatch = parts[0].match(/data:([^;]+);base64/i);
+            const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+            const binary = atob(parts[1] || '');
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+            }
+            const blob = new Blob([bytes], { type: mime });
+            downloadHref = URL.createObjectURL(blob);
+            revokeAfter = true;
+        }
+        const link = document.createElement('a');
+        link.href = downloadHref;
+        link.download = fileName;
+        link.rel = 'noopener noreferrer';
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        setTimeout(() => {
+            link.remove();
+            if (revokeAfter) {
+                try { URL.revokeObjectURL(downloadHref); } catch {}
+            }
+        }, 1500);
+
+        const qrSavedNote = document.getElementById('pp-qr-saved-note');
+        if (qrSavedNote) qrSavedNote.classList.remove('hidden');
+        showToast(isAuto
+            ? 'ดาวน์โหลดรูป QR PromptPay แล้ว พร้อมนำไปสแกนได้เลย'
+            : 'บันทึกรูป QR PromptPay อีกครั้งแล้ว');
+    } catch {
+        if (!isAuto) showToast('ไม่สามารถบันทึกรูป QR ได้ กรุณาลองกดค้างที่รูปเพื่อบันทึก');
     }
 }
 
@@ -2912,6 +2970,7 @@ function closePaymentHistoryModal() {
 window.openPromptPayCheckout = openPromptPayCheckout;
 window.closePromptPayCheckout = closePromptPayCheckout;
 window.copyPromptPayId = copyPromptPayId;
+window.downloadPromptPayQr = downloadPromptPayQr;
 window.handlePromptPaySlipSelected = handlePromptPaySlipSelected;
 window.handlePromptPaySlipSubmit = handlePromptPaySlipSubmit;
 window.refreshPromptPayOrderStatus = refreshPromptPayOrderStatus;

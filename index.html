@@ -631,11 +631,13 @@
                         <img id="pp-qr-img" src="" alt="PromptPay QR Code" class="w-44 h-44 object-contain">
                     </div>
                     <div class="text-xs font-bold text-slate-900 dark:text-white" id="pp-promptpay-name">Shenall Store</div>
-                    <div class="flex items-center gap-2 mt-1">
+                    <div class="flex items-center flex-wrap justify-center gap-x-3 gap-y-1 mt-1">
                         <span class="text-xs font-mono text-slate-600 dark:text-zinc-300" id="pp-promptpay-id">-</span>
                         <button type="button" onclick="copyPromptPayId()" class="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer">คัดลอกเลข</button>
+                        <button type="button" onclick="downloadPromptPayQr(false)" class="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">บันทึกรูป QR</button>
                     </div>
-                    <div class="text-[11px] text-slate-500 dark:text-zinc-400 mt-1.5">สแกนด้วยแอปธนาคารใดก็ได้ (ยอดเงินล็อกอัตโนมัติ)</div>
+                    <div id="pp-qr-saved-note" class="hidden text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mt-1.5">ดาวน์โหลดรูป QR ลงเครื่องแล้ว เปิดแอปธนาคารเพื่อสแกนได้ทันที</div>
+                    <div class="text-[11px] text-slate-500 dark:text-zinc-400 mt-1">สแกนด้วยแอปธนาคารใดก็ได้ (ยอดเงินล็อกอัตโนมัติ)</div>
                 </div>
 
                 <div class="rounded-2xl bg-slate-50 dark:bg-zinc-800/70 border border-slate-900/[0.06] dark:border-white/[0.08] px-4 py-2.5 flex items-center justify-between gap-3 mb-4">

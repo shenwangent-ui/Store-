@@ -97,7 +97,13 @@ import coil.request.ImageRequest
 import com.shenall.store.BuildConfig
 import com.shenall.store.R
 import com.shenall.store.data.StoreRepository
+import android.content.ContentValues
+import android.content.Context
 import android.graphics.BitmapFactory
+import android.media.MediaScannerConnection
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -2508,6 +2514,9 @@ private fun PromptPayCheckoutSheet(
     var qrInfo by remember(app.id) { mutableStateOf<PromptPayQrInfo?>(null) }
     var qrError by remember(app.id) { mutableStateOf<String?>(null) }
     var isLoadingQr by remember(app.id) { mutableStateOf(false) }
+    var qrSaved by remember(app.id) { mutableStateOf(false) }
+    var autoSavedQrKey by remember(app.id) { mutableStateOf("") }
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(app.id, isSignedIn, paymentConfig.promptPayId) {
         if (!isSignedIn) {
@@ -2525,16 +2534,48 @@ private fun PromptPayCheckoutSheet(
         isLoadingQr = false
     }
 
-    val qrBitmap = remember(qrInfo?.qrDataUrl) {
+    val qrBytes = remember(qrInfo?.qrDataUrl) {
         val raw = qrInfo?.qrDataUrl ?: return@remember null
         val base64Part = raw.substringAfter("base64,", "")
         if (base64Part.isBlank()) return@remember null
         try {
-            val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+            Base64.decode(base64Part, Base64.DEFAULT)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    val qrBitmap = remember(qrBytes) {
+        val bytes = qrBytes ?: return@remember null
+        try {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
         } catch (_: Exception) {
             null
         }
+    }
+
+    val qrFileName = remember(app.packageName, app.id, qrInfo?.amount) {
+        val rawKey = app.packageName.ifBlank { app.id }.trim()
+        val safeKey = rawKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").trim('_').ifBlank { "shenall_app" }
+        val amt = qrInfo?.amount ?: app.price
+        val amtStr = if ((amt % 1.0) == 0.0) amt.toInt().toString() else String.format(java.util.Locale.US, "%.2f", amt)
+        "PromptPay_${safeKey}_${amtStr}THB.png"
+    }
+
+    LaunchedEffect(qrBytes, qrFileName) {
+        val bytes = qrBytes ?: return@LaunchedEffect
+        val key = "${app.id}|$qrFileName|${bytes.size}"
+        if (autoSavedQrKey == key) return@LaunchedEffect
+        autoSavedQrKey = key
+        val ok = withContext(Dispatchers.IO) {
+            saveQrPngToGallery(context, bytes, qrFileName)
+        }
+        qrSaved = ok
+        android.widget.Toast.makeText(
+            context,
+            if (ok) s.checkoutQrAutoSaved else s.checkoutQrSaveFailed,
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
     }
 
     ModalBottomSheet(
@@ -2754,6 +2795,32 @@ private fun PromptPayCheckoutSheet(
                                 ) {
                                     Text(s.checkoutCopyPromptPay, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
+                                TextButton(
+                                    onClick = {
+                                        val bytes = qrBytes ?: return@TextButton
+                                        coroutineScope.launch {
+                                            val ok = withContext(Dispatchers.IO) {
+                                                saveQrPngToGallery(context, bytes, qrFileName)
+                                            }
+                                            qrSaved = ok
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                if (ok) s.checkoutQrAutoSaved else s.checkoutQrSaveFailed,
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                ) {
+                                    Text(s.checkoutSaveQr, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (qrSaved) {
+                                Text(
+                                    text = s.checkoutQrAutoSaved,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }
@@ -2822,5 +2889,61 @@ private fun PromptPayCheckoutSheet(
                 }
             }
         }
+    }
+}
+
+private fun saveQrPngToGallery(context: Context, pngBytes: ByteArray, fileName: String): Boolean {
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/ShenallStore")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            try {
+                val written = resolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(pngBytes)
+                    stream.flush()
+                    true
+                } ?: false
+                if (!written) {
+                    resolver.delete(uri, null, null)
+                    return false
+                }
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                }
+                resolver.update(uri, doneValues, null, null)
+                true
+            } catch (_: Exception) {
+                resolver.delete(uri, null, null)
+                false
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val publicDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                "ShenallStore"
+            )
+            val targetDir = if (publicDir.exists() || publicDir.mkdirs()) {
+                publicDir
+            } else {
+                File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "ShenallStore").apply { mkdirs() }
+            }
+            val outFile = File(targetDir, fileName)
+            outFile.writeBytes(pngBytes)
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(outFile.absolutePath),
+                arrayOf("image/png"),
+                null
+            )
+            true
+        }
+    } catch (_: Exception) {
+        false
     }
 }

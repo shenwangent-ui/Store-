@@ -17,8 +17,8 @@ android {
         applicationId = "com.shenall.store"
         minSdk = 24
         targetSdk = 34
-        versionCode = 6
-        versionName = "3.0.3"
+        versionCode = 7
+        versionName = "3.0.4"
 
         // Owner's official HTTPS domain (no internal preview URLs exposed)
         buildConfigField(
