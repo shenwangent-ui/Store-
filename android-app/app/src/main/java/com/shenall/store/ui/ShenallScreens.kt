@@ -113,6 +113,7 @@ import com.shenall.store.model.BackgroundDownloadTask
 import com.shenall.store.model.DeveloperProfile
 import com.shenall.store.model.MainTab
 import com.shenall.store.model.PaymentConfig
+import com.shenall.store.model.PaymentSessionInfo
 import com.shenall.store.model.PromptPayQrInfo
 import com.shenall.store.model.StoreApp
 import com.shenall.store.model.UserSession
@@ -120,6 +121,7 @@ import com.shenall.store.model.compareVersions
 import com.shenall.store.model.formatCompactCount
 import com.shenall.store.model.normalizeCategoryKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -139,6 +141,8 @@ fun ShenallStoreRoot(
     onDismissCheckout: () -> Unit,
     onPickSlip: (StoreApp) -> Unit,
     onRefreshCheckoutStatus: (StoreApp) -> Unit,
+    onSessionPaid: (StoreApp, String) -> Unit,
+    onSessionPending: (StoreApp) -> Unit,
     userSession: UserSession?,
     developerProfile: DeveloperProfile?,
     darkMode: Boolean,
@@ -323,7 +327,9 @@ fun ShenallStoreRoot(
             onDismiss = onDismissCheckout,
             onStartVeloIdLogin = onStartVeloIdLogin,
             onPickSlip = { onPickSlip(checkoutApp) },
-            onRefreshStatus = { onRefreshCheckoutStatus(checkoutApp) }
+            onRefreshStatus = { onRefreshCheckoutStatus(checkoutApp) },
+            onSessionPaid = { dlUrl -> onSessionPaid(checkoutApp, dlUrl) },
+            onSessionPending = { onSessionPending(checkoutApp) }
         )
     }
     }
@@ -2499,7 +2505,9 @@ private fun PromptPayCheckoutSheet(
     onDismiss: () -> Unit,
     onStartVeloIdLogin: () -> Unit,
     onPickSlip: () -> Unit,
-    onRefreshStatus: () -> Unit
+    onRefreshStatus: () -> Unit,
+    onSessionPaid: (String) -> Unit,
+    onSessionPending: () -> Unit
 ) {
     val s = LocalUiStrings.current
     val context = LocalContext.current
@@ -2516,6 +2524,10 @@ private fun PromptPayCheckoutSheet(
     var isLoadingQr by remember(app.id) { mutableStateOf(false) }
     var qrSaved by remember(app.id) { mutableStateOf(false) }
     var autoSavedQrKey by remember(app.id) { mutableStateOf("") }
+    var paymentSession by remember(app.id) { mutableStateOf<PaymentSessionInfo?>(null) }
+    var sessionStatusText by remember(app.id) { mutableStateOf("") }
+    var sessionUnlocked by remember(app.id) { mutableStateOf(false) }
+    var sessionPendingNotified by remember(app.id) { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(app.id, isSignedIn, paymentConfig.promptPayId) {
@@ -2528,10 +2540,65 @@ private fun PromptPayCheckoutSheet(
         val result = withContext(Dispatchers.IO) { repository.fetchPromptPayQr(app.id) }
         result.onSuccess { info ->
             qrInfo = info
+            val email = userSession?.email.orEmpty()
+            val name = userSession?.name.orEmpty()
+            if (email.isNotBlank()) {
+                val sessionRes = withContext(Dispatchers.IO) {
+                    repository.createPaymentSession(app.id, email, name)
+                }
+                sessionRes.onSuccess { sess ->
+                    paymentSession = sess
+                    sessionStatusText = s.checkoutWaitingCrossDevice
+                }
+            }
         }.onFailure { err ->
             qrError = err.message
         }
         isLoadingQr = false
+    }
+
+    LaunchedEffect(paymentSession?.sessionId) {
+        val sid = paymentSession?.sessionId ?: return@LaunchedEffect
+        while (!sessionUnlocked) {
+            delay(3000L)
+            val pollRes = withContext(Dispatchers.IO) {
+                repository.fetchPaymentSessionStatus(sid)
+            }
+            val info = pollRes.getOrNull() ?: continue
+            when {
+                info.status == "paid" -> {
+                    sessionUnlocked = true
+                    onSessionPaid(info.downloadUrl)
+                    break
+                }
+                info.status == "pending_verification" -> {
+                    sessionStatusText = s.checkoutReceivedCrossDevice
+                    if (!sessionPendingNotified) {
+                        sessionPendingNotified = true
+                        onSessionPending()
+                    }
+                }
+                info.status == "rejected" -> {
+                    sessionStatusText = s.checkoutRejectedCrossDevice
+                }
+                info.expired -> {
+                    sessionStatusText = s.checkoutExpiredCrossDevice
+                    break
+                }
+            }
+        }
+    }
+
+    val uploadQrBitmap = remember(paymentSession?.uploadQrDataUrl) {
+        val raw = paymentSession?.uploadQrDataUrl ?: return@remember null
+        val base64Part = raw.substringAfter("base64,", "")
+        if (base64Part.isBlank()) return@remember null
+        try {
+            val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     val qrBytes = remember(qrInfo?.qrDataUrl) {
@@ -2858,6 +2925,84 @@ private fun PromptPayCheckoutSheet(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
+                    }
+                }
+
+                val currentSession = paymentSession
+                if (currentSession != null && uploadQrBitmap != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = s.checkoutCrossDeviceTitle,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = s.checkoutCrossDeviceDesc,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(currentSession.uploadUrl))
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                s.checkoutCopiedSlipLink,
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    ) {
+                                        Text(
+                                            text = s.checkoutCopySlipLink,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                if (sessionStatusText.isNotBlank()) {
+                                    Text(
+                                        text = sessionStatusText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                    .padding(6.dp)
+                            ) {
+                                Image(
+                                    bitmap = uploadQrBitmap,
+                                    contentDescription = "Cross-device slip upload QR",
+                                    modifier = Modifier.size(78.dp),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+                        }
                     }
                 }
 

@@ -152,6 +152,33 @@ class MainActivity : AppCompatActivity() {
                         slipPickerLauncher.launch("image/*")
                     },
                     onRefreshCheckoutStatus = { app -> refreshCheckoutStatusForApp(app) },
+                    onSessionPaid = { app, downloadUrl ->
+                        purchasedAppIds = purchasedAppIds + setOfNotNull(
+                            app.id.takeIf { it.isNotBlank() },
+                            app.packageName.takeIf { it.isNotBlank() }
+                        )
+                        checkoutApp = null
+                        syncStoreCatalogSilently()
+                        val unlockedApp = if (downloadUrl.isNotBlank()) {
+                            app.copy(isPurchased = true, apkUrl = downloadUrl)
+                        } else {
+                            app.copy(isPurchased = true)
+                        }
+                        lifecycleScope.launch {
+                            snackbarHostState.showSnackbar("ตรวจพบการชำระเงินแล้ว! กำลังเริ่มดาวน์โหลด...")
+                        }
+                        startNativeDownload(unlockedApp, "arm64")
+                    },
+                    onSessionPending = { app ->
+                        pendingPurchaseIds = pendingPurchaseIds + setOfNotNull(
+                            app.id.takeIf { it.isNotBlank() },
+                            app.packageName.takeIf { it.isNotBlank() }
+                        )
+                        syncStoreCatalogSilently()
+                        lifecycleScope.launch {
+                            snackbarHostState.showSnackbar("ได้รับสลิปจากอีกเครื่องแล้ว กำลังรอตรวจสอบยอดโอน")
+                        }
+                    },
                     userSession = userSession,
                     developerProfile = developerProfile,
                     darkMode = darkMode,

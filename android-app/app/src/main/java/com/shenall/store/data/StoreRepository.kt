@@ -11,6 +11,7 @@ import com.shenall.store.model.AppReview
 import com.shenall.store.model.ArchVariant
 import com.shenall.store.model.DeveloperProfile
 import com.shenall.store.model.PaymentConfig
+import com.shenall.store.model.PaymentSessionInfo
 import com.shenall.store.model.PromptPayQrInfo
 import com.shenall.store.model.PurchaseRecord
 import com.shenall.store.model.StoreApp
@@ -293,6 +294,69 @@ class StoreRepository(private val context: Context) {
                 )
             } else {
                 Result.failure(IllegalStateException(obj.optString("error", "ร้านค้ายังไม่ได้ตั้งค่า PromptPay")))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun createPaymentSession(
+        appId: String,
+        buyerEmail: String,
+        buyerName: String
+    ): Result<PaymentSessionInfo> {
+        val payload = JSONObject().apply {
+            put("appId", appId)
+            put("buyerEmail", buyerEmail.trim().lowercase())
+            put("buyerName", buyerName.trim().ifBlank { "Shenall User" })
+        }
+        val res = executeHttp(
+            "$activeBaseUrl/api/payments/session",
+            method = "POST",
+            jsonBody = payload.toString()
+        )
+        return try {
+            val obj = JSONObject(res.body)
+            val sid = obj.optString("sessionId", "")
+            val qr = obj.optString("uploadQrDataUrl", "")
+            if (res.code in 200..299 && sid.isNotBlank() && qr.isNotBlank()) {
+                Result.success(
+                    PaymentSessionInfo(
+                        sessionId = sid,
+                        status = obj.optString("status", "awaiting_slip"),
+                        uploadUrl = obj.optString("uploadUrl", ""),
+                        uploadQrDataUrl = qr,
+                        expiresAt = obj.optString("expiresAt", "")
+                    )
+                )
+            } else {
+                Result.failure(IllegalStateException(obj.optString("error", "ไม่สามารถสร้างลิงก์ส่งสลิปได้")))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun fetchPaymentSessionStatus(sessionId: String): Result<PaymentSessionInfo> {
+        val cleanId = sessionId.trim()
+        if (cleanId.isBlank()) return Result.failure(IllegalArgumentException("Invalid session"))
+        val res = executeHttp("$activeBaseUrl/api/payments/session/${Uri.encode(cleanId)}")
+        return try {
+            val obj = JSONObject(res.body)
+            if (res.code in 200..299 && obj.optString("sessionId", "").isNotBlank()) {
+                Result.success(
+                    PaymentSessionInfo(
+                        sessionId = obj.optString("sessionId", cleanId),
+                        status = obj.optString("status", "awaiting_slip").trim().lowercase(),
+                        uploadUrl = "",
+                        uploadQrDataUrl = "",
+                        expiresAt = obj.optString("expiresAt", ""),
+                        expired = obj.optBoolean("expired", false),
+                        downloadUrl = obj.optString("downloadUrl", "")
+                    )
+                )
+            } else {
+                Result.failure(IllegalStateException(obj.optString("error", "ไม่สามารถเช็คสถานะได้")))
             }
         } catch (e: Exception) {
             Result.failure(e)

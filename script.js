@@ -2586,6 +2586,10 @@ let promptPayCurrentId = '';
 let promptPayCurrentQrDataUrl = '';
 let promptPayCurrentQrFileName = 'PromptPay-QR.png';
 let selectedPromptPaySlipFile = null;
+let promptPaySessionId = '';
+let promptPaySessionUploadUrl = '';
+let promptPaySessionPollTimer = null;
+let promptPaySessionUnlocked = false;
 
 async function ensurePaymentConfigLoaded() {
     if (window.shenallPaymentConfig) return window.shenallPaymentConfig;
@@ -2665,15 +2669,20 @@ async function openPromptPayCheckout(appObj) {
     const contentEl = document.getElementById('promptPayCheckoutContent');
     if (!modalEl || !contentEl || !appObj) return;
 
+    stopPromptPaySessionPolling();
     promptPayCheckoutApp = appObj;
     promptPayCurrentId = '';
     promptPayCurrentQrDataUrl = '';
     promptPayCurrentQrFileName = 'PromptPay-QR.png';
+    promptPaySessionId = '';
+    promptPaySessionUploadUrl = '';
+    promptPaySessionUnlocked = false;
     resetPromptPaySlipPicker();
 
     const userStr = localStorage.getItem('shenall_user');
     const user = userStr ? JSON.parse(userStr) : {};
     const buyerEmail = String(user.email || '').trim().toLowerCase();
+    const buyerName = String(user.name || 'Shenall User').trim();
 
     const iconEl = document.getElementById('pp-app-icon');
     const iconSrc = appObj.iconUrl || appObj.icon || '📱';
@@ -2698,6 +2707,9 @@ async function openPromptPayCheckout(appObj) {
     const ppIdEl = document.getElementById('pp-promptpay-id');
     const procEl = document.getElementById('pp-processing-status');
     const submitBtn = document.getElementById('pp-submit-btn');
+    const crossBox = document.getElementById('pp-cross-device-box');
+    const uploadQrImg = document.getElementById('pp-upload-qr-img');
+    const sessionStatusEl = document.getElementById('pp-session-live-status');
 
     if (titleEl) titleEl.innerText = appObj.title || appObj.name || 'App';
     if (devEl) devEl.innerText = appObj.developer || 'Shenall Developer';
@@ -2707,6 +2719,9 @@ async function openPromptPayCheckout(appObj) {
     if (warnEl) warnEl.classList.add('hidden');
     if (qrContainer) qrContainer.classList.add('hidden');
     if (qrSavedNote) qrSavedNote.classList.add('hidden');
+    if (crossBox) crossBox.classList.add('hidden');
+    if (uploadQrImg) uploadQrImg.removeAttribute('src');
+    if (sessionStatusEl) sessionStatusEl.innerText = 'กำลังรอสลิปจากอีกเครื่อง...';
 
     const isPending = isAppPendingVerification(appObj);
     if (pendingEl) pendingEl.classList.toggle('hidden', !isPending);
@@ -2720,9 +2735,20 @@ async function openPromptPayCheckout(appObj) {
 
     try {
         const targetId = appObj.id || appObj.package || appObj.title;
-        const res = await fetch(`${getStoreApiBase()}/api/payments/promptpay-qr?appId=${encodeURIComponent(targetId)}`, { cache: 'no-store' });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.setupRequired || !data.qrDataUrl) {
+        const canCreateSession = Boolean(buyerEmail && buyerEmail !== 'guest@shenall.store');
+        const qrPromise = fetch(`${getStoreApiBase()}/api/payments/promptpay-qr?appId=${encodeURIComponent(targetId)}`, { cache: 'no-store' })
+            .then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) }));
+        const sessionPromise = canCreateSession
+            ? fetch(`${getStoreApiBase()}/api/payments/session`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ appId: targetId, buyerEmail, buyerName }),
+            }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, data: {} }))
+            : Promise.resolve({ ok: false, data: {} });
+
+        const [qrResult, sessionResult] = await Promise.all([qrPromise, sessionPromise]);
+        const data = qrResult.data || {};
+        if (!qrResult.ok || data.setupRequired || !data.qrDataUrl) {
             if (warnEl) warnEl.classList.remove('hidden');
             if (submitBtn) submitBtn.disabled = true;
             return;
@@ -2741,11 +2767,72 @@ async function openPromptPayCheckout(appObj) {
         if (qrContainer) qrContainer.classList.remove('hidden');
         if (submitBtn) submitBtn.disabled = false;
 
+        if (sessionResult.ok && sessionResult.data && sessionResult.data.sessionId && sessionResult.data.uploadQrDataUrl) {
+            promptPaySessionId = sessionResult.data.sessionId;
+            promptPaySessionUploadUrl = sessionResult.data.uploadUrl || '';
+            if (uploadQrImg) uploadQrImg.src = sessionResult.data.uploadQrDataUrl;
+            if (crossBox) crossBox.classList.remove('hidden');
+            startPromptPaySessionPolling(promptPaySessionId);
+        }
+
         downloadPromptPayQr(true);
     } catch {
         if (warnEl) warnEl.classList.remove('hidden');
         if (submitBtn) submitBtn.disabled = true;
     }
+}
+
+function stopPromptPaySessionPolling() {
+    if (promptPaySessionPollTimer) {
+        clearInterval(promptPaySessionPollTimer);
+        promptPaySessionPollTimer = null;
+    }
+}
+
+function startPromptPaySessionPolling(sessionId) {
+    stopPromptPaySessionPolling();
+    if (!sessionId) return;
+    const poll = async () => {
+        if (!promptPayCheckoutApp || promptPaySessionId !== sessionId || promptPaySessionUnlocked) {
+            stopPromptPaySessionPolling();
+            return;
+        }
+        try {
+            const res = await fetch(`${getStoreApiBase()}/api/payments/session/${encodeURIComponent(sessionId)}`, { cache: 'no-store' });
+            if (!res.ok) return;
+            const d = await res.json().catch(() => ({}));
+            const statusEl = document.getElementById('pp-session-live-status');
+            if (d.status === 'paid') {
+                promptPaySessionUnlocked = true;
+                stopPromptPaySessionPolling();
+                await refreshUserPurchasesAndCatalog();
+                closePromptPayCheckout();
+                showToast('ตรวจพบการชำระเงินแล้ว! กำลังเริ่มดาวน์โหลด...');
+                currentApp.isPurchased = true;
+                if (d.downloadUrl) currentApp.apkUrl = d.downloadUrl;
+                startDownloadFlow();
+            } else if (d.status === 'pending_verification') {
+                const pendingEl = document.getElementById('pp-pending-banner');
+                if (pendingEl) pendingEl.classList.remove('hidden');
+                if (statusEl) statusEl.innerText = 'ได้รับสลิปแล้ว กำลังรอตรวจสอบยอดโอน...';
+            } else if (d.status === 'rejected') {
+                if (statusEl) statusEl.innerText = 'สลิปไม่ผ่านการตรวจสอบ กรุณาส่งใหม่';
+            } else if (d.expired) {
+                stopPromptPaySessionPolling();
+                if (statusEl) statusEl.innerText = 'ลิงก์หมดอายุแล้ว กรุณาเปิดหน้าชำระเงินใหม่';
+            }
+        } catch {}
+    };
+    promptPaySessionPollTimer = setInterval(poll, 3000);
+}
+
+function copyCrossDeviceSlipLink() {
+    if (!promptPaySessionUploadUrl) return;
+    navigator.clipboard?.writeText(promptPaySessionUploadUrl).then(() => {
+        showToast('คัดลอกลิงก์แนบสลิปแล้ว ส่งเปิดบนเครื่องที่โอนเงินได้เลย');
+    }).catch(() => {
+        showToast(promptPaySessionUploadUrl);
+    });
 }
 
 function downloadPromptPayQr(isAuto = false) {
@@ -2792,6 +2879,8 @@ function downloadPromptPayQr(isAuto = false) {
 }
 
 function closePromptPayCheckout() {
+    stopPromptPaySessionPolling();
+    promptPaySessionId = '';
     const modalEl = document.getElementById('promptPayCheckoutModal');
     const contentEl = document.getElementById('promptPayCheckoutContent');
     if (!modalEl || !contentEl) return;

@@ -152,6 +152,25 @@ interface PurchaseRecord {
   purchasedAt: string;
 }
 
+interface PaymentSession {
+  id: string;
+  appId: string;
+  appName: string;
+  packageName: string;
+  developer: string;
+  iconUrl?: string;
+  buyerEmail: string;
+  buyerName: string;
+  amount: number;
+  currency: string;
+  status: 'awaiting_slip' | 'pending_verification' | 'paid' | 'rejected';
+  purchaseId?: string;
+  rejectionReason?: string;
+  createdAt: string;
+  expiresAt: string;
+  verifiedAt?: string;
+}
+
 // --- Optional Real Firebase Admin (Firestore "store") ---
 let db: Firestore | null = null;
 function parseFirebaseServiceAccount(rawInput: string): Record<string, unknown> {
@@ -1329,6 +1348,8 @@ const developersStore = new Map<string, DeveloperProfile>();
 const usersStore = new Map<string, UserProfile>();
 const payoutsStore: PayoutRecord[] = [];
 const purchasesStore: PurchaseRecord[] = [];
+const paymentSessionsStore = new Map<string, PaymentSession>();
+const PAYMENT_SESSION_TTL_MS = 30 * 60 * 1000;
 interface AppReviewItem {
   id: string;
   appId: string;
@@ -2088,29 +2109,427 @@ async function startServer() {
     }
   });
 
-  app.post('/api/purchases/promptpay-slip', async (req: Request, res: Response) => {
+  const maskBuyerEmail = (rawEmail: string): string => {
+    const clean = String(rawEmail || '').trim().toLowerCase();
+    const atIdx = clean.indexOf('@');
+    if (atIdx <= 0) return clean ? '***' : '';
+    const local = clean.slice(0, atIdx);
+    const domain = clean.slice(atIdx + 1);
+    const visible = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+    return `${visible}***@${domain}`;
+  };
+
+  const isSafeExternalSlipFetchUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '::1' ||
+        host === '0.0.0.0' ||
+        host === '169.254.169.254' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^169\.254\./.test(host)
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const getPublicRequestOrigin = (req: Request): string => {
+    const configured = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    if (configured && /^https?:\/\//i.test(configured)) {
+      return configured;
+    }
+    const rawProto = String(req.get('x-forwarded-proto') || req.protocol || 'http')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const proto = rawProto === 'https' ? 'https' : 'http';
+    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || `localhost:${PORT}`)
+      .split(',')[0]
+      .trim();
+    const safeHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : `localhost:${PORT}`;
+    return `${proto}://${safeHost}`;
+  };
+
+  const savePaymentSession = async (session: PaymentSession): Promise<void> => {
+    // Prune stale in-memory sessions on write
+    const now = Date.now();
+    for (const [key, item] of paymentSessionsStore.entries()) {
+      if (Date.parse(item.expiresAt) + 5 * 60 * 1000 < now) {
+        paymentSessionsStore.delete(key);
+      }
+    }
+    paymentSessionsStore.set(session.id, session);
+    if (db) {
+      await db.collection('payment_sessions').doc(session.id).set(session, { merge: true }).catch(() => {});
+    }
+  };
+
+  const loadPaymentSession = async (sessionId: string): Promise<PaymentSession | null> => {
+    const cleanId = String(sessionId || '').trim();
+    if (!cleanId || cleanId.length > 120 || !/^[a-zA-Z0-9_-]+$/.test(cleanId)) return null;
+    if (db) {
+      try {
+        const snap = await db.collection('payment_sessions').doc(cleanId).get();
+        if (snap.exists) {
+          const data = snap.data() as PaymentSession;
+          const merged: PaymentSession = { ...data, id: snap.id };
+          paymentSessionsStore.set(cleanId, merged);
+          return merged;
+        }
+      } catch {
+        // Fallback to in-memory map
+      }
+    }
+    return paymentSessionsStore.get(cleanId) || null;
+  };
+
+  type SlipVerifyOutcome = {
+    ok: boolean;
+    httpStatus: number;
+    error?: string;
+    setupRequired?: boolean;
+    freeApp?: boolean;
+    alreadyOwned?: boolean;
+    status?: PurchaseRecord['status'];
+    purchase?: PurchaseRecord;
+    downloadUrl?: string;
+  };
+
+  const processPromptPaySlipVerification = async (params: {
+    appIdOrPkg: string;
+    buyerEmail: string;
+    buyerName: string;
+    slipUrl: string;
+    req: Request;
+  }): Promise<SlipVerifyOutcome> => {
+    const appIdOrPkg = String(params.appIdOrPkg || '').trim();
+    const buyerEmail = String(params.buyerEmail || '').trim().toLowerCase();
+    const buyerName = String(params.buyerName || '').trim() || 'Shenall User';
+    const slipUrl = String(params.slipUrl || '').trim();
+
+    if (!appIdOrPkg) {
+      return { ok: false, httpStatus: 400, error: 'ไม่พบรหัสแอปพลิเคชัน' };
+    }
+    if (!buyerEmail || buyerEmail === 'guest@shenall.store') {
+      return { ok: false, httpStatus: 401, error: 'กรุณาเข้าสู่ระบบด้วย VeloID ก่อนชำระเงิน' };
+    }
+    if (!isValidSlipUrl(slipUrl)) {
+      return { ok: false, httpStatus: 400, error: 'กรุณาอัปโหลดรูปภาพสลิปโอนเงินที่ถูกต้องก่อนยืนยัน' };
+    }
+
+    const cfg = getEffectivePromptPaySettings();
+    if (!cfg.promptPayId) {
+      return {
+        ok: false,
+        httpStatus: 503,
+        error: 'ร้านค้ายังไม่ได้ตั้งค่าเบอร์/เลข PromptPay สำหรับรับเงิน',
+        setupRequired: true,
+      };
+    }
+
+    const allApps = await getAllAppsList();
+    const target = allApps.find(
+      (a) => a.id === appIdOrPkg || a.package === appIdOrPkg || a.name === appIdOrPkg
+    );
+    if (!target) {
+      return { ok: false, httpStatus: 404, error: 'ไม่พบแอปพลิเคชันในระบบ' };
+    }
+
+    const repaired = repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp;
+    const price = Number(repaired.price || 0);
+    if (!isPaidStoreApp(repaired as unknown as Record<string, unknown>)) {
+      return {
+        ok: true,
+        httpStatus: 200,
+        freeApp: true,
+        status: 'paid',
+        downloadUrl: repaired.apkUrl || '',
+      };
+    }
+
+    const existingPurchases = await getUserPurchasesList(buyerEmail);
+    const alreadyPaid = existingPurchases.find(
+      (p) => p.status === 'paid' && (p.appId === repaired.id || (repaired.package && p.packageName === repaired.package))
+    );
+    if (alreadyPaid) {
+      return {
+        ok: true,
+        httpStatus: 200,
+        alreadyOwned: true,
+        status: 'paid',
+        purchase: alreadyPaid,
+        downloadUrl: repaired.apkUrl || '',
+      };
+    }
+
+    let orderStatus: PurchaseRecord['status'] = 'pending_verification';
+    let transRef = '';
+    let verifiedBy = '';
+
+    // Optional real auto-verification with SlipOK / EasySlip if configured on server
+    if (SLIPOK_API_URL && SLIPOK_API_KEY) {
+      try {
+        const origin = getPublicRequestOrigin(params.req);
+        const fullSlipUrl = slipUrl.startsWith('/') ? `${origin}${slipUrl}` : slipUrl;
+        const verifyRes = await fetch(SLIPOK_API_URL, {
+          method: 'POST',
+          headers: {
+            'x-authorization': SLIPOK_API_KEY,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ url: fullSlipUrl, amount: price, log: true }),
+        });
+        const vData = (await verifyRes.json()) as {
+          success?: boolean;
+          message?: string;
+          data?: { amount?: number; transRef?: string; receiver?: { proxy?: { value?: string } } };
+        };
+        if (!verifyRes.ok || !vData.success || !vData.data) {
+          return {
+            ok: false,
+            httpStatus: 400,
+            error: vData.message || 'ตรวจสอบสลิปผ่าน SlipOK ไม่ผ่าน กรุณาตรวจสอบรูปสลิปและยอดโอนอีกครั้ง',
+          };
+        }
+        const paidAmt = Number(vData.data.amount || 0);
+        if (paidAmt + 0.01 < price) {
+          return {
+            ok: false,
+            httpStatus: 400,
+            error: `ยอดเงินในสลิป (฿${paidAmt.toFixed(2)}) น้อยกว่าราคาแอป (฿${price.toFixed(2)})`,
+          };
+        }
+        transRef = String(vData.data.transRef || '').trim();
+        if (transRef) {
+          if (db) {
+            const dup = await db.collection('purchases').where('transRef', '==', transRef).limit(1).get();
+            if (!dup.empty) {
+              return { ok: false, httpStatus: 409, error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' };
+            }
+          } else if (purchasesStore.some((p) => p.transRef === transRef && p.status === 'paid')) {
+            return { ok: false, httpStatus: 409, error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' };
+          }
+        }
+        orderStatus = 'paid';
+        verifiedBy = 'SlipOK Auto-Verify';
+      } catch (err) {
+        console.warn('SlipOK auto-verify error, falling back to manual admin check:', (err as Error).message);
+      }
+    } else if (EASYSLIP_API_KEY) {
+      try {
+        let slipBuf: Buffer | null = null;
+        let slipMime = 'image/jpeg';
+
+        if (slipUrl.startsWith('/api/mock-files/')) {
+          const key = sanitizeAssetKey(decodeURIComponent(slipUrl.replace('/api/mock-files/', '')));
+          if (key) {
+            const localPath = path.resolve(LOCAL_UPLOAD_DIR, key);
+            if (localPath.startsWith(path.resolve(LOCAL_UPLOAD_DIR) + path.sep)) {
+              if (fs.existsSync(localPath)) {
+                slipBuf = await fs.promises.readFile(localPath);
+                const ext = path.extname(key).toLowerCase();
+                slipMime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+              } else {
+                const restored = await loadFallbackAssetFromFirestore(key);
+                if (restored && fs.existsSync(localPath)) {
+                  slipBuf = await fs.promises.readFile(localPath);
+                  slipMime = restored.contentType || 'image/jpeg';
+                }
+              }
+            }
+          }
+        }
+
+        if (!slipBuf && isSafeExternalSlipFetchUrl(slipUrl)) {
+          const imgRes = await fetch(slipUrl);
+          if (imgRes.ok) {
+            slipBuf = Buffer.from(await imgRes.arrayBuffer());
+            slipMime = imgRes.headers.get('content-type') || 'image/jpeg';
+          }
+        }
+
+        if (slipBuf && slipBuf.length > 0) {
+          let paidAmt = 0;
+          let verifiedOk = false;
+
+          // Primary: EasySlip API v2 (POST /v2/verify/bank)
+          const v2Res = await fetch('https://api.easyslip.com/v2/verify/bank', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${EASYSLIP_API_KEY}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              base64: slipBuf.toString('base64'),
+              matchAmount: price,
+              checkDuplicate: true,
+            }),
+          });
+
+          if (v2Res.status === 401 || v2Res.status === 403 || v2Res.status === 404) {
+            // Fallback: EasySlip API v1 (POST multipart/form-data /v1/verify)
+            const form = new FormData();
+            form.append('file', new Blob([new Uint8Array(slipBuf)], { type: slipMime }), 'slip.jpg');
+            const v1Res = await fetch('https://api.easyslip.com/v1/verify', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${EASYSLIP_API_KEY}` },
+              body: form,
+            });
+            const v1Data = (await v1Res.json().catch(() => ({}))) as {
+              status?: number;
+              message?: string;
+              data?: { transRef?: string; amount?: { amount?: number } };
+            };
+            if (!v1Res.ok || v1Data.status !== 200 || !v1Data.data) {
+              return {
+                ok: false,
+                httpStatus: 400,
+                error: v1Data.message || 'ตรวจสอบสลิปผ่าน EasySlip ไม่ผ่าน กรุณาตรวจสอบรูปสลิปอีกครั้ง',
+              };
+            }
+            paidAmt = Number(v1Data.data.amount?.amount || 0);
+            transRef = String(v1Data.data.transRef || '').trim();
+            verifiedOk = true;
+          } else {
+            const v2Data = (await v2Res.json().catch(() => ({}))) as {
+              success?: boolean;
+              message?: string;
+              data?: {
+                isDuplicate?: boolean;
+                isAmountMatched?: boolean;
+                amountInSlip?: number;
+                rawSlip?: { transRef?: string; amount?: { amount?: number } };
+              };
+            };
+            if (!v2Res.ok || !v2Data.success || !v2Data.data) {
+              return {
+                ok: false,
+                httpStatus: 400,
+                error: v2Data.message || 'ตรวจสอบสลิปผ่าน EasySlip ไม่ผ่าน กรุณาตรวจสอบรูปสลิปอีกครั้ง',
+              };
+            }
+            if (v2Data.data.isDuplicate) {
+              return { ok: false, httpStatus: 409, error: 'สลิปนี้ถูกใช้งานไปแล้ว (ตรวจพบสลิปซ้ำ)' };
+            }
+            paidAmt = Number(v2Data.data.amountInSlip ?? v2Data.data.rawSlip?.amount?.amount ?? 0);
+            if (v2Data.data.isAmountMatched === false) {
+              return {
+                ok: false,
+                httpStatus: 400,
+                error: `ยอดเงินในสลิป (฿${paidAmt.toFixed(2)}) ไม่ตรงกับราคาแอป (฿${price.toFixed(2)})`,
+              };
+            }
+            transRef = String(v2Data.data.rawSlip?.transRef || '').trim();
+            verifiedOk = true;
+          }
+
+          if (verifiedOk) {
+            if (paidAmt + 0.01 < price) {
+              return {
+                ok: false,
+                httpStatus: 400,
+                error: `ยอดเงินในสลิป (฿${paidAmt.toFixed(2)}) น้อยกว่าราคาแอป (฿${price.toFixed(2)})`,
+              };
+            }
+            if (transRef) {
+              if (db) {
+                const dup = await db.collection('purchases').where('transRef', '==', transRef).limit(1).get();
+                if (!dup.empty) {
+                  return { ok: false, httpStatus: 409, error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' };
+                }
+              } else if (purchasesStore.some((p) => p.transRef === transRef && p.status === 'paid')) {
+                return { ok: false, httpStatus: 409, error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' };
+              }
+            }
+            orderStatus = 'paid';
+            verifiedBy = 'EasySlip Auto-Verify';
+          }
+        }
+      } catch (err) {
+        console.warn('EasySlip auto-verify error, falling back to manual admin check:', (err as Error).message);
+      }
+    }
+
+    const purchasePayload: Omit<PurchaseRecord, 'id'> = {
+      appId: repaired.id,
+      appName: repaired.name,
+      packageName: repaired.package || '',
+      developer: repaired.developer || 'Shenall Developer',
+      iconUrl: repaired.iconUrl || '',
+      buyerEmail,
+      buyerName,
+      amount: price,
+      currency: 'THB',
+      paymentMethod: 'PromptPay QR',
+      transactionId: `pp_${Date.now()}`,
+      transRef,
+      slipUrl,
+      status: orderStatus,
+      verifiedBy,
+      purchasedAt: new Date().toISOString(),
+    };
+
+    let savedPurchase: PurchaseRecord;
+    if (db) {
+      const docRef = await db.collection('purchases').add({
+        ...purchasePayload,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      savedPurchase = { id: docRef.id, ...purchasePayload };
+      if (orderStatus === 'paid') {
+        await db.collection('apps').doc(repaired.id).update({
+          grossRevenue: FieldValue.increment(price),
+        }).catch(() => {});
+      }
+    } else {
+      savedPurchase = { id: `pur-${Date.now()}`, ...purchasePayload };
+      purchasesStore.unshift(savedPurchase);
+      if (orderStatus === 'paid') {
+        const appIdx = appsStore.findIndex((a) => a.id === repaired.id);
+        if (appIdx !== -1) {
+          appsStore[appIdx].grossRevenue = Number(appsStore[appIdx].grossRevenue || 0) + price;
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      httpStatus: 201,
+      status: orderStatus,
+      purchase: savedPurchase,
+      downloadUrl: orderStatus === 'paid' ? (repaired.apkUrl || '') : '',
+    };
+  };
+
+  app.post('/api/payments/session', async (req: Request, res: Response) => {
     try {
       const body = (req.body || {}) as {
         appId?: string;
         buyerEmail?: string;
         buyerName?: string;
-        slipUrl?: string;
       };
       const appIdOrPkg = String(body.appId || '').trim();
       const buyerEmail = String(body.buyerEmail || '').trim().toLowerCase();
       const buyerName = String(body.buyerName || '').trim() || 'Shenall User';
-      const slipUrl = String(body.slipUrl || '').trim();
 
       if (!appIdOrPkg) {
         res.status(400).json({ error: 'ไม่พบรหัสแอปพลิเคชัน' });
         return;
       }
       if (!buyerEmail || buyerEmail === 'guest@shenall.store') {
-        res.status(401).json({ error: 'กรุณาเข้าสู่ระบบด้วย VeloID ก่อนชำระเงิน' });
-        return;
-      }
-      if (!isValidSlipUrl(slipUrl)) {
-        res.status(400).json({ error: 'กรุณาอัปโหลดรูปภาพสลิปโอนเงินที่ถูกต้องก่อนยืนยัน' });
+        res.status(401).json({ error: 'กรุณาเข้าสู่ระบบด้วย VeloID ก่อนสร้างลิงก์ส่งสลิป' });
         return;
       }
 
@@ -2131,208 +2550,19 @@ async function startServer() {
         res.status(404).json({ error: 'ไม่พบแอปพลิเคชันในระบบ' });
         return;
       }
-
       const repaired = repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp;
       const price = Number(repaired.price || 0);
       if (!isPaidStoreApp(repaired as unknown as Record<string, unknown>)) {
-        res.json({
-          success: true,
-          freeApp: true,
-          status: 'paid',
-          downloadUrl: repaired.apkUrl || '',
-        });
+        res.status(400).json({ error: 'แอปนี้เปิดให้ดาวน์โหลดฟรี' });
         return;
       }
 
-      const existingPurchases = await getUserPurchasesList(buyerEmail);
-      const alreadyPaid = existingPurchases.find(
-        (p) => p.status === 'paid' && (p.appId === repaired.id || (repaired.package && p.packageName === repaired.package))
-      );
-      if (alreadyPaid) {
-        res.json({
-          success: true,
-          alreadyOwned: true,
-          status: 'paid',
-          purchase: alreadyPaid,
-          downloadUrl: repaired.apkUrl || '',
-        });
-        return;
-      }
+      const sessionId = crypto.randomBytes(18).toString('base64url');
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + PAYMENT_SESSION_TTL_MS).toISOString();
 
-      let orderStatus: PurchaseRecord['status'] = 'pending_verification';
-      let transRef = '';
-      let verifiedBy = '';
-
-      // Optional real auto-verification with SlipOK / EasySlip if configured on server
-      if (SLIPOK_API_URL && SLIPOK_API_KEY) {
-        try {
-          const fullSlipUrl = slipUrl.startsWith('/') ? `${req.protocol}://${req.get('host')}${slipUrl}` : slipUrl;
-          const verifyRes = await fetch(SLIPOK_API_URL, {
-            method: 'POST',
-            headers: {
-              'x-authorization': SLIPOK_API_KEY,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ url: fullSlipUrl, amount: price, log: true }),
-          });
-          const vData = (await verifyRes.json()) as {
-            success?: boolean;
-            message?: string;
-            data?: { amount?: number; transRef?: string; receiver?: { proxy?: { value?: string } } };
-          };
-          if (!verifyRes.ok || !vData.success || !vData.data) {
-            res.status(400).json({ error: vData.message || 'ตรวจสอบสลิปผ่าน SlipOK ไม่ผ่าน กรุณาตรวจสอบรูปสลิปและยอดโอนอีกครั้ง' });
-            return;
-          }
-          const paidAmt = Number(vData.data.amount || 0);
-          if (paidAmt + 0.01 < price) {
-            res.status(400).json({ error: `ยอดเงินในสลิป (฿${paidAmt.toFixed(2)}) น้อยกว่าราคาแอป (฿${price.toFixed(2)})` });
-            return;
-          }
-          transRef = String(vData.data.transRef || '').trim();
-          if (transRef) {
-            if (db) {
-              const dup = await db.collection('purchases').where('transRef', '==', transRef).limit(1).get();
-              if (!dup.empty) {
-                res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' });
-                return;
-              }
-            } else if (purchasesStore.some((p) => p.transRef === transRef && p.status === 'paid')) {
-              res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' });
-              return;
-            }
-          }
-          orderStatus = 'paid';
-          verifiedBy = 'SlipOK Auto-Verify';
-        } catch (err) {
-          console.warn('SlipOK auto-verify error, falling back to manual admin check:', (err as Error).message);
-        }
-      } else if (EASYSLIP_API_KEY) {
-        try {
-          let slipBuf: Buffer | null = null;
-          let slipMime = 'image/jpeg';
-
-          if (slipUrl.startsWith('/api/mock-files/')) {
-            const key = sanitizeAssetKey(decodeURIComponent(slipUrl.replace('/api/mock-files/', '')));
-            if (key) {
-              const localPath = path.join(LOCAL_UPLOAD_DIR, key);
-              if (fs.existsSync(localPath)) {
-                slipBuf = await fs.promises.readFile(localPath);
-                const ext = path.extname(key).toLowerCase();
-                slipMime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-              } else {
-                const restored = await loadFallbackAssetFromFirestore(key);
-                if (restored && fs.existsSync(localPath)) {
-                  slipBuf = await fs.promises.readFile(localPath);
-                  slipMime = restored.contentType || 'image/jpeg';
-                }
-              }
-            }
-          }
-
-          if (!slipBuf) {
-            const fullSlipUrl = slipUrl.startsWith('/') ? `${req.protocol}://${req.get('host')}${slipUrl}` : slipUrl;
-            const imgRes = await fetch(fullSlipUrl);
-            if (imgRes.ok) {
-              slipBuf = Buffer.from(await imgRes.arrayBuffer());
-              slipMime = imgRes.headers.get('content-type') || 'image/jpeg';
-            }
-          }
-
-          if (slipBuf && slipBuf.length > 0) {
-            let paidAmt = 0;
-            let verifiedOk = false;
-
-            // Primary: EasySlip API v2 (POST /v2/verify/bank)
-            const v2Res = await fetch('https://api.easyslip.com/v2/verify/bank', {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${EASYSLIP_API_KEY}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                base64: slipBuf.toString('base64'),
-                matchAmount: price,
-                checkDuplicate: true,
-              }),
-            });
-
-            if (v2Res.status === 401 || v2Res.status === 403 || v2Res.status === 404) {
-              // Fallback: EasySlip API v1 (POST multipart/form-data /v1/verify)
-              const form = new FormData();
-              form.append('file', new Blob([new Uint8Array(slipBuf)], { type: slipMime }), 'slip.jpg');
-              const v1Res = await fetch('https://api.easyslip.com/v1/verify', {
-                method: 'POST',
-                headers: { Authorization: `Bearer ${EASYSLIP_API_KEY}` },
-                body: form,
-              });
-              const v1Data = (await v1Res.json().catch(() => ({}))) as {
-                status?: number;
-                message?: string;
-                data?: { transRef?: string; amount?: { amount?: number } };
-              };
-              if (!v1Res.ok || v1Data.status !== 200 || !v1Data.data) {
-                res.status(400).json({ error: v1Data.message || 'ตรวจสอบสลิปผ่าน EasySlip ไม่ผ่าน กรุณาตรวจสอบรูปสลิปอีกครั้ง' });
-                return;
-              }
-              paidAmt = Number(v1Data.data.amount?.amount || 0);
-              transRef = String(v1Data.data.transRef || '').trim();
-              verifiedOk = true;
-            } else {
-              const v2Data = (await v2Res.json().catch(() => ({}))) as {
-                success?: boolean;
-                message?: string;
-                data?: {
-                  isDuplicate?: boolean;
-                  isAmountMatched?: boolean;
-                  amountInSlip?: number;
-                  rawSlip?: { transRef?: string; amount?: { amount?: number } };
-                };
-              };
-              if (!v2Res.ok || !v2Data.success || !v2Data.data) {
-                res.status(400).json({ error: v2Data.message || 'ตรวจสอบสลิปผ่าน EasySlip ไม่ผ่าน กรุณาตรวจสอบรูปสลิปอีกครั้ง' });
-                return;
-              }
-              if (v2Data.data.isDuplicate) {
-                res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว (ตรวจพบสลิปซ้ำ)' });
-                return;
-              }
-              paidAmt = Number(v2Data.data.amountInSlip ?? v2Data.data.rawSlip?.amount?.amount ?? 0);
-              if (v2Data.data.isAmountMatched === false) {
-                res.status(400).json({ error: `ยอดเงินในสลิป (฿${paidAmt.toFixed(2)}) ไม่ตรงกับราคาแอป (฿${price.toFixed(2)})` });
-                return;
-              }
-              transRef = String(v2Data.data.rawSlip?.transRef || '').trim();
-              verifiedOk = true;
-            }
-
-            if (verifiedOk) {
-              if (paidAmt + 0.01 < price) {
-                res.status(400).json({ error: `ยอดเงินในสลิป (฿${paidAmt.toFixed(2)}) น้อยกว่าราคาแอป (฿${price.toFixed(2)})` });
-                return;
-              }
-              if (transRef) {
-                if (db) {
-                  const dup = await db.collection('purchases').where('transRef', '==', transRef).limit(1).get();
-                  if (!dup.empty) {
-                    res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' });
-                    return;
-                  }
-                } else if (purchasesStore.some((p) => p.transRef === transRef && p.status === 'paid')) {
-                  res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว (เลขที่อ้างอิงซ้ำ)' });
-                  return;
-                }
-              }
-              orderStatus = 'paid';
-              verifiedBy = 'EasySlip Auto-Verify';
-            }
-          }
-        } catch (err) {
-          console.warn('EasySlip auto-verify error, falling back to manual admin check:', (err as Error).message);
-        }
-      }
-
-      const purchasePayload: Omit<PurchaseRecord, 'id'> = {
+      const session: PaymentSession = {
+        id: sessionId,
         appId: repaired.id,
         appName: repaired.name,
         packageName: repaired.package || '',
@@ -2342,43 +2572,205 @@ async function startServer() {
         buyerName,
         amount: price,
         currency: 'THB',
-        paymentMethod: 'PromptPay QR',
-        transactionId: `pp_${Date.now()}`,
-        transRef,
-        slipUrl,
-        status: orderStatus,
-        verifiedBy,
-        purchasedAt: new Date().toISOString(),
+        status: 'awaiting_slip',
+        createdAt: now.toISOString(),
+        expiresAt,
       };
+      await savePaymentSession(session);
 
-      let savedPurchase: PurchaseRecord;
-      if (db) {
-        const docRef = await db.collection('purchases').add({
-          ...purchasePayload,
-          createdAt: FieldValue.serverTimestamp(),
-        });
-        savedPurchase = { id: docRef.id, ...purchasePayload };
-        if (orderStatus === 'paid') {
-          await db.collection('apps').doc(repaired.id).update({
-            grossRevenue: FieldValue.increment(price),
-          }).catch(() => {});
-        }
-      } else {
-        savedPurchase = { id: `pur-${Date.now()}`, ...purchasePayload };
-        purchasesStore.unshift(savedPurchase);
-        if (orderStatus === 'paid') {
-          const appIdx = appsStore.findIndex((a) => a.id === repaired.id);
-          if (appIdx !== -1) {
-            appsStore[appIdx].grossRevenue = Number(appsStore[appIdx].grossRevenue || 0) + price;
+      const origin = getPublicRequestOrigin(req);
+      const uploadUrl = `${origin}/upload-slip?session=${encodeURIComponent(sessionId)}`;
+      const uploadQrDataUrl = await QRCode.toDataURL(uploadUrl, {
+        width: 360,
+        margin: 2,
+        color: {
+          dark: '#0f172a',
+          light: '#ffffff',
+        },
+      });
+
+      res.status(201).json({
+        success: true,
+        sessionId,
+        status: session.status,
+        appId: session.appId,
+        appName: session.appName,
+        amount: session.amount,
+        currency: session.currency,
+        uploadUrl,
+        uploadQrDataUrl,
+        expiresAt,
+      });
+    } catch (err) {
+      console.error('POST /api/payments/session error:', err);
+      res.status(500).json({ error: 'ไม่สามารถสร้างลิงก์ส่งสลิปจากอีกเครื่องได้' });
+    }
+  });
+
+  app.get('/api/payments/session/:id', async (req: Request, res: Response) => {
+    try {
+      const session = await loadPaymentSession(String(req.params.id || ''));
+      if (!session) {
+        res.status(404).json({ error: 'ไม่พบรายการชำระเงินนี้หรือลิงก์หมดอายุแล้ว' });
+        return;
+      }
+
+      const expired = Date.parse(session.expiresAt) < Date.now() && session.status !== 'paid';
+      let currentStatus: PaymentSession['status'] = session.status;
+      let rejectionReason = session.rejectionReason || '';
+      let downloadUrl = '';
+
+      // Reflect admin approvals / already-owned purchases live while Device A polls
+      if (currentStatus !== 'paid' && session.buyerEmail) {
+        const purchases = await getUserPurchasesList(session.buyerEmail);
+        const paidMatch = purchases.find(
+          (p) => p.status === 'paid' && (p.appId === session.appId || (session.packageName && p.packageName === session.packageName))
+        );
+        if (paidMatch) {
+          currentStatus = 'paid';
+          session.status = 'paid';
+          session.purchaseId = paidMatch.id;
+          session.verifiedAt = new Date().toISOString();
+          await savePaymentSession(session);
+        } else if (session.purchaseId) {
+          const pMatch = purchases.find((p) => p.id === session.purchaseId);
+          if (pMatch && pMatch.status === 'rejected') {
+            currentStatus = 'rejected';
+            rejectionReason = pMatch.rejectionReason || '';
+            session.status = 'rejected';
+            session.rejectionReason = rejectionReason;
+            await savePaymentSession(session);
           }
         }
       }
 
-      res.status(201).json({
+      if (currentStatus === 'paid') {
+        const allApps = await getAllAppsList();
+        const target = allApps.find(
+          (a) => a.id === session.appId || (session.packageName && a.package === session.packageName)
+        );
+        if (target) {
+          const repaired = repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp;
+          downloadUrl = repaired.apkUrl || '';
+        }
+      }
+
+      res.json({
+        sessionId: session.id,
+        status: currentStatus,
+        appId: session.appId,
+        appName: session.appName,
+        developer: session.developer || 'Shenall Developer',
+        iconUrl: session.iconUrl || '',
+        buyerMasked: maskBuyerEmail(session.buyerEmail),
+        amount: session.amount,
+        currency: session.currency || 'THB',
+        expiresAt: session.expiresAt,
+        expired,
+        rejectionReason,
+        downloadUrl: currentStatus === 'paid' ? downloadUrl : '',
+      });
+    } catch (err) {
+      console.error('GET /api/payments/session/:id error:', err);
+      res.status(500).json({ error: 'ไม่สามารถตรวจสอบสถานะรายการได้' });
+    }
+  });
+
+  app.post('/api/payments/session/:id/slip', async (req: Request, res: Response) => {
+    try {
+      const session = await loadPaymentSession(String(req.params.id || ''));
+      if (!session) {
+        res.status(404).json({ error: 'ไม่พบรายการชำระเงินนี้หรือลิงก์หมดอายุแล้ว' });
+        return;
+      }
+      if (session.status === 'paid') {
+        res.json({
+          success: true,
+          alreadyPaid: true,
+          status: 'paid',
+          message: 'รายการนี้ยืนยันการชำระเงินเรียบร้อยแล้ว',
+        });
+        return;
+      }
+      if (Date.parse(session.expiresAt) < Date.now()) {
+        res.status(410).json({ error: 'ลิงก์ส่งสลิปนี้หมดอายุแล้ว กรุณากลับไปเปิดหน้าชำระเงินใหม่อีกครั้ง' });
+        return;
+      }
+
+      const body = (req.body || {}) as { slipUrl?: string };
+      const slipUrl = String(body.slipUrl || '').trim();
+      const outcome = await processPromptPaySlipVerification({
+        appIdOrPkg: session.appId,
+        buyerEmail: session.buyerEmail,
+        buyerName: session.buyerName,
+        slipUrl,
+        req,
+      });
+
+      if (!outcome.ok) {
+        res.status(outcome.httpStatus).json({
+          error: outcome.error || 'ตรวจสอบสลิปไม่สำเร็จ',
+          setupRequired: outcome.setupRequired,
+        });
+        return;
+      }
+
+      const finalStatus: PaymentSession['status'] = outcome.status === 'paid' ? 'paid' : 'pending_verification';
+      session.status = finalStatus;
+      if (outcome.purchase?.id) {
+        session.purchaseId = outcome.purchase.id;
+      }
+      if (finalStatus === 'paid') {
+        session.verifiedAt = new Date().toISOString();
+      }
+      session.rejectionReason = '';
+      await savePaymentSession(session);
+
+      res.status(outcome.httpStatus).json({
         success: true,
-        status: orderStatus,
-        purchase: savedPurchase,
-        downloadUrl: orderStatus === 'paid' ? (repaired.apkUrl || '') : '',
+        status: finalStatus,
+        alreadyOwned: outcome.alreadyOwned,
+        message: finalStatus === 'paid'
+          ? 'ยืนยันสลิปสำเร็จ! หน้าจอเครื่องแรกกำลังปลดล็อกและเริ่มดาวน์โหลดให้อัตโนมัติ'
+          : 'ส่งสลิปแล้ว กำลังรอแอดมินตรวจสอบเพื่อปลดล็อกแอป',
+      });
+    } catch (err) {
+      console.error('POST /api/payments/session/:id/slip error:', err);
+      res.status(500).json({ error: 'เกิดข้อผิดพลาดในการส่งสลิปชำระเงิน' });
+    }
+  });
+
+  app.post('/api/purchases/promptpay-slip', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        appId?: string;
+        buyerEmail?: string;
+        buyerName?: string;
+        slipUrl?: string;
+      };
+      const outcome = await processPromptPaySlipVerification({
+        appIdOrPkg: String(body.appId || ''),
+        buyerEmail: String(body.buyerEmail || ''),
+        buyerName: String(body.buyerName || ''),
+        slipUrl: String(body.slipUrl || ''),
+        req,
+      });
+
+      if (!outcome.ok) {
+        res.status(outcome.httpStatus).json({
+          error: outcome.error || 'เกิดข้อผิดพลาดในการบันทึกสลิปชำระเงิน',
+          setupRequired: outcome.setupRequired,
+        });
+        return;
+      }
+
+      res.status(outcome.httpStatus).json({
+        success: true,
+        freeApp: outcome.freeApp,
+        alreadyOwned: outcome.alreadyOwned,
+        status: outcome.status,
+        purchase: outcome.purchase,
+        downloadUrl: outcome.downloadUrl || '',
       });
     } catch (err) {
       console.error('POST /api/purchases/promptpay-slip error:', err);
@@ -4143,6 +4535,224 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({ error: 'Failed to package Android project', details: (err as Error).message });
     }
+  });
+
+  app.get('/upload-slip', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(`<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  <title>แนบสลิปโอนเงิน · Shenall Store</title>
+  <style>
+    :root { color-scheme: light dark; --bg:#f4f7f6; --card:#ffffff; --text:#0f172a; --muted:#64748b; --line:rgba(15,23,42,.08); --brand:#059669; --brand2:#047857; --amber:#b45309; --amberbg:rgba(245,158,11,.12); --rose:#be123c; --rosebg:rgba(225,29,72,.1); }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#09090b; --card:#18181b; --text:#f4f4f5; --muted:#a1a1aa; --line:rgba(255,255,255,.1); --brand:#10b981; --brand2:#059669; --amber:#fbbf24; --amberbg:rgba(245,158,11,.15); --rose:#fb7185; --rosebg:rgba(225,29,72,.16); }
+    }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", Roboto, sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+    .card { width:100%; max-width:420px; background:var(--card); border:1px solid var(--line); border-radius:26px; padding:24px; box-shadow:0 18px 45px rgba(15,23,42,.08); }
+    .top { display:flex; align-items:center; gap:10px; margin-bottom:18px; }
+    .badge { background:#0284c7; color:#fff; font-size:11px; font-weight:800; padding:4px 9px; border-radius:8px; letter-spacing:.01em; }
+    .brand { font-size:15px; font-weight:800; }
+    .summary { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px; border:1px solid var(--line); border-radius:18px; background:rgba(15,23,42,.02); margin-bottom:16px; }
+    .appname { font-size:15px; font-weight:800; margin-bottom:2px; }
+    .meta { font-size:12px; color:var(--muted); }
+    .price { font-size:20px; font-weight:800; color:var(--brand); font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .drop { display:block; width:100%; border:2px dashed rgba(100,116,139,.4); border-radius:18px; padding:22px 16px; text-align:center; cursor:pointer; margin-bottom:16px; transition:border-color .15s; }
+    .drop:hover { border-color:var(--brand); }
+    .drop input { display:none; }
+    .preview { max-width:100%; max-height:240px; border-radius:14px; margin:0 auto 10px; display:none; border:1px solid var(--line); }
+    .hint { font-size:13px; font-weight:600; color:var(--muted); }
+    .sub { font-size:12px; color:var(--muted); margin-top:4px; line-height:1.5; }
+    .btn { width:100%; height:48px; border:none; border-radius:16px; background:var(--brand); color:#fff; font-size:14px; font-weight:800; cursor:pointer; }
+    .btn:disabled { opacity:.5; cursor:not-allowed; }
+    .btn:hover:not(:disabled) { background:var(--brand2); }
+    .alert { padding:14px; border-radius:16px; font-size:13px; line-height:1.55; font-weight:600; margin-bottom:14px; display:none; }
+    .alert.ok { display:block; background:rgba(16,185,129,.12); color:var(--brand); border:1px solid rgba(16,185,129,.3); }
+    .alert.warn { display:block; background:var(--amberbg); color:var(--amber); border:1px solid rgba(245,158,11,.35); }
+    .alert.err { display:block; background:var(--rosebg); color:var(--rose); border:1px solid rgba(225,29,72,.3); }
+    .foot { text-align:center; font-size:11px; color:var(--muted); margin-top:16px; line-height:1.5; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="top">
+      <span class="badge">PromptPay</span>
+      <span class="brand">ส่งสลิปยืนยัน · Shenall Store</span>
+    </div>
+
+    <div id="statusBox" class="alert"></div>
+
+    <div id="orderCard" class="summary" style="display:none;">
+      <div style="min-width:0;">
+        <div id="appName" class="appname">-</div>
+        <div id="buyerMeta" class="meta">-</div>
+      </div>
+      <div id="appPrice" class="price">฿0.00</div>
+    </div>
+
+    <div id="formArea" style="display:none;">
+      <label class="drop" for="slipFile">
+        <input id="slipFile" type="file" accept="image/*">
+        <img id="previewImg" class="preview" alt="ตัวอย่างสลิป">
+        <div id="dropTitle" class="hint">แตะเพื่อเลือกรูปสลิปโอนเงินจากเครื่องนี้</div>
+        <div id="dropSub" class="sub">รองรับ JPG, PNG, WebP (ไม่เกิน 10 MB)</div>
+      </label>
+      <button id="submitBtn" type="button" class="btn" disabled>ส่งสลิปเพื่อปลดล็อกเครื่องแรก</button>
+    </div>
+
+    <p class="foot">ไม่ต้องเข้าสู่ระบบบนเครื่องนี้ หลังตรวจสอบสลิปผ่าน<br>หน้าจอเครื่องที่เปิดคิวอาร์ไว้จะปลดล็อกและเริ่มดาวน์โหลดให้อัตโนมัติ</p>
+  </main>
+
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var sessionId = (params.get('session') || '').trim();
+      var statusBox = document.getElementById('statusBox');
+      var orderCard = document.getElementById('orderCard');
+      var appNameEl = document.getElementById('appName');
+      var buyerMetaEl = document.getElementById('buyerMeta');
+      var appPriceEl = document.getElementById('appPrice');
+      var formArea = document.getElementById('formArea');
+      var fileInput = document.getElementById('slipFile');
+      var previewImg = document.getElementById('previewImg');
+      var dropTitle = document.getElementById('dropTitle');
+      var dropSub = document.getElementById('dropSub');
+      var submitBtn = document.getElementById('submitBtn');
+      var selectedFile = null;
+
+      function showAlert(kind, text) {
+        statusBox.className = 'alert ' + kind;
+        statusBox.textContent = text;
+        statusBox.style.display = 'block';
+      }
+
+      function formatBaht(v) {
+        var n = Number(v || 0);
+        return '฿' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+
+      if (!sessionId) {
+        showAlert('err', 'ไม่พบรหัสรายการชำระเงิน กรุณาสแกนคิวอาร์ส่งสลิปจากหน้าชำระเงินใหม่อีกครั้ง');
+        return;
+      }
+
+      fetch('/api/payments/session/' + encodeURIComponent(sessionId), { cache: 'no-store' })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          if (!res.ok) {
+            showAlert('err', res.data.error || 'ลิงก์ส่งสลิปไม่ถูกต้องหรือหมดอายุแล้ว');
+            return;
+          }
+          var d = res.data;
+          appNameEl.textContent = d.appName || 'Shenall App';
+          buyerMetaEl.textContent = 'บัญชีผู้ซื้อ: ' + (d.buyerMasked || '-');
+          appPriceEl.textContent = formatBaht(d.amount);
+          orderCard.style.display = 'flex';
+
+          if (d.status === 'paid') {
+            showAlert('ok', 'ยืนยันการชำระเงินเรียบร้อยแล้ว! หน้าจอเครื่องแรกกำลังปลดล็อกและดาวน์โหลดให้อัตโนมัติ');
+            return;
+          }
+          if (d.expired) {
+            showAlert('err', 'ลิงก์ส่งสลิปนี้หมดอายุแล้ว กรุณากลับไปเปิดหน้าชำระเงินใหม่อีกครั้ง');
+            return;
+          }
+          if (d.status === 'pending_verification') {
+            showAlert('warn', 'ส่งสลิปแล้ว กำลังรอตรวจสอบยอดโอน สามารถส่งใหม่ได้หากต้องการแนบสลิปอีกครั้ง');
+          } else if (d.status === 'rejected') {
+            showAlert('err', 'สลิปก่อนหน้าไม่ผ่านการตรวจสอบ' + (d.rejectionReason ? ': ' + d.rejectionReason : '') + ' กรุณาแนบสลิปใหม่');
+          }
+          formArea.style.display = 'block';
+        })
+        .catch(function () {
+          showAlert('err', 'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองโหลดหน้านี้อีกครั้ง');
+        });
+
+      fileInput.addEventListener('change', function () {
+        var f = fileInput.files && fileInput.files[0];
+        if (!f) {
+          selectedFile = null;
+          previewImg.style.display = 'none';
+          submitBtn.disabled = true;
+          return;
+        }
+        if (!/^image\\//i.test(f.type || '')) {
+          showAlert('err', 'รองรับเฉพาะไฟล์รูปภาพสลิปเท่านั้น');
+          selectedFile = null;
+          submitBtn.disabled = true;
+          return;
+        }
+        if (f.size > 10 * 1024 * 1024) {
+          showAlert('err', 'ขนาดรูปสลิปต้องไม่เกิน 10 MB');
+          selectedFile = null;
+          submitBtn.disabled = true;
+          return;
+        }
+        selectedFile = f;
+        dropTitle.textContent = f.name || 'selected-slip.jpg';
+        dropSub.textContent = 'พร้อมอัปโหลดเพื่อตรวจสอบ';
+        var reader = new FileReader();
+        reader.onload = function (ev) {
+          if (ev.target && typeof ev.target.result === 'string' && ev.target.result.startsWith('data:image/')) {
+            previewImg.src = ev.target.result;
+            previewImg.style.display = 'block';
+          }
+        };
+        reader.readAsDataURL(f);
+        submitBtn.disabled = false;
+      });
+
+      submitBtn.addEventListener('click', function () {
+        if (!selectedFile) return;
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'กำลังอัปโหลดและตรวจสอบสลิป...';
+        statusBox.style.display = 'none';
+
+        var safeName = encodeURIComponent(selectedFile.name || 'slip.jpg');
+        var cType = encodeURIComponent(selectedFile.type || 'image/jpeg');
+        fetch('/api/upload/proxy?filename=' + safeName + '&contentType=' + cType, {
+          method: 'PUT',
+          headers: { 'Content-Type': selectedFile.type || 'image/jpeg' },
+          body: selectedFile
+        })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+          .then(function (up) {
+            if (!up.ok || !up.data.publicUrl) {
+              throw new Error(up.data.error || 'อัปโหลดรูปสลิปไม่สำเร็จ');
+            }
+            return fetch('/api/payments/session/' + encodeURIComponent(sessionId) + '/slip', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ slipUrl: up.data.publicUrl })
+            });
+          })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+          .then(function (res) {
+            if (!res.ok || !res.data.success) {
+              throw new Error(res.data.error || 'ตรวจสอบสลิปไม่ผ่าน กรุณาลองอีกครั้ง');
+            }
+            if (res.data.status === 'paid') {
+              formArea.style.display = 'none';
+              showAlert('ok', res.data.message || 'ยืนยันสลิปสำเร็จ! หน้าจอเครื่องแรกกำลังปลดล็อกให้อัตโนมัติ');
+            } else {
+              formArea.style.display = 'none';
+              showAlert('warn', res.data.message || 'ส่งสลิปแล้ว กำลังรอแอดมินตรวจสอบ');
+            }
+          })
+          .catch(function (err) {
+            showAlert('err', (err && err.message) || 'ส่งสลิปไม่สำเร็จ กรุณาลองใหม่');
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'ส่งสลิปเพื่อปลดล็อกเครื่องแรก';
+          });
+      });
+    })();
+  </script>
+</body>
+</html>`);
   });
 
   app.use('/api', (_req: Request, res: Response) => {

@@ -109,6 +109,16 @@ data class PromptPayQrInfo(
     val qrDataUrl: String
 )
 
+data class PaymentSessionInfo(
+    val sessionId: String,
+    val status: String,
+    val uploadUrl: String,
+    val uploadQrDataUrl: String,
+    val expiresAt: String,
+    val expired: Boolean = false,
+    val downloadUrl: String = ""
+)
+
 data class AppReview(
     val id: String,
     val author: String,
