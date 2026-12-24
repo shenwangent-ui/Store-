@@ -847,6 +847,7 @@ class StoreRepository(private val context: Context) {
     fun downloadApk(
         rawUrl: String,
         appTitle: String,
+        packageName: String = "",
         isCancelled: () -> Boolean = { false },
         onProgress: (Int, String) -> Unit
     ): Result<File> {
@@ -862,8 +863,16 @@ class StoreRepository(private val context: Context) {
             }
             onProgress(5, "กำลังเชื่อมต่อไฟล์ APK...")
             val apkDir = File(context.cacheDir, "apks").apply { mkdirs() }
-            val safeName = appTitle.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "shenall_app" }
-            val targetFile = File(apkDir, "${safeName}_${System.currentTimeMillis()}.apk")
+            val rawKey = packageName.trim().ifBlank { appTitle.trim() }
+            val safeKey = rawKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").trim('_').ifBlank {
+                "shenall_${rawKey.hashCode().toUInt().toString(16)}"
+            }
+            apkDir.listFiles()?.forEach { existing ->
+                if (existing.isFile && (existing.name == "$safeKey.apk" || existing.name.startsWith("${safeKey}_"))) {
+                    existing.delete()
+                }
+            }
+            val targetFile = File(apkDir, "$safeKey.apk")
             outFile = targetFile
 
             conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {

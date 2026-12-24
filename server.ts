@@ -2008,6 +2008,86 @@ async function startServer() {
     }
   });
 
+  app.get('/api/apps/:id/download-file', async (req: Request, res: Response) => {
+    const { id } = req.params;
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const arch = String(req.query.arch || 'arm64').trim();
+    try {
+      const allApps = await getAllAppsList();
+      const target = allApps.find((a) => a.id === id || a.package === id || a.name === id);
+      if (!target) {
+        res.status(404).json({ error: 'ไม่พบแอปพลิเคชันนี้' });
+        return;
+      }
+      const repaired = repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp;
+      if (isPaidStoreApp(repaired as unknown as Record<string, unknown>)) {
+        if (!email || email === 'guest@shenall.store') {
+          res.status(401).json({ error: 'กรุณาเข้าสู่ระบบ VeloID และชำระเงินก่อนดาวน์โหลดแอปนี้' });
+          return;
+        }
+        const purchases = await getUserPurchasesList(email);
+        if (!hasPurchasedRecord(purchases, repaired)) {
+          res.status(402).json({ error: 'แอปนี้มีค่าใช้จ่าย กรุณาสแกนจ่าย PromptPay และแนบสลิปก่อนดาวน์โหลด' });
+          return;
+        }
+      }
+
+      const downloadsMap = repaired.downloads as Record<string, ArchDownload | undefined> | undefined;
+      const resolvedUrl =
+        (downloadsMap && downloadsMap[arch]?.url) ||
+        repaired.apkUrl ||
+        (downloadsMap && (downloadsMap.arm64?.url || downloadsMap.arm32?.url || downloadsMap.emu?.url)) ||
+        '';
+      if (!resolvedUrl || resolvedUrl.startsWith('#')) {
+        res.status(404).json({ error: 'ไม่พบไฟล์ APK สำหรับดาวน์โหลด' });
+        return;
+      }
+
+      const rawBase = String(repaired.package || repaired.name || repaired.id || 'shenall_app').trim();
+      const safeFileBase =
+        rawBase.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^_+|_+$/g, '') || `shenall_${repaired.id || 'app'}`;
+      const downloadFilename = `${safeFileBase}.apk`;
+
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+
+      if (resolvedUrl.startsWith('/api/mock-files/')) {
+        const key = sanitizeAssetKey(decodeURIComponent(resolvedUrl.replace('/api/mock-files/', '')));
+        const localFile = key ? path.join(LOCAL_UPLOAD_DIR, key) : '';
+        if (localFile && fs.existsSync(localFile)) {
+          res.sendFile(localFile);
+          return;
+        }
+        if (key) {
+          const persisted = await loadFallbackAssetFromFirestore(key);
+          if (persisted) {
+            res.setHeader('Content-Length', String(persisted.buffer.length));
+            res.send(persisted.buffer);
+            return;
+          }
+        }
+        res.status(404).json({ error: 'ไม่พบไฟล์ APK บนเซิร์ฟเวอร์' });
+        return;
+      }
+
+      const upstream = await fetch(resolvedUrl);
+      if (!upstream.ok || !upstream.body) {
+        res.redirect(302, resolvedUrl);
+        return;
+      }
+      const lenHeader = upstream.headers.get('content-length');
+      if (lenHeader) res.setHeader('Content-Length', lenHeader);
+      const { Readable } = await import('stream');
+      Readable.fromWeb(upstream.body as unknown as import('stream/web').ReadableStream).pipe(res);
+    } catch (err) {
+      console.error('GET /api/apps/:id/download-file error:', err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'ดาวน์โหลดไฟล์ APK ไม่สำเร็จ' });
+      }
+    }
+  });
+
   app.post('/api/purchases/promptpay-slip', async (req: Request, res: Response) => {
     try {
       const body = (req.body || {}) as {
@@ -2401,8 +2481,64 @@ async function startServer() {
     const body = { ...(req.body as Partial<StoreApp>) } as Record<string, unknown>;
     if (!body.status) body.status = 'pending';
 
+    const incomingPkg = String(body.package || '').trim();
+    const incomingDevEmail = String(body.developerEmail || '').trim().toLowerCase();
+    const incomingNameNorm = String(body.name || '').trim().toLowerCase();
+    const isGenericPkg =
+      !incomingPkg ||
+      incomingPkg === 'com.shenall.app' ||
+      incomingPkg === 'com.shenall.newapp' ||
+      incomingPkg === 'com.shenall.myapp' ||
+      /^com\.shenall\.v?\d*$/i.test(incomingPkg);
+
     if (db) {
       try {
+        let existingDocId: string | null = null;
+        let existingData: Record<string, unknown> | null = null;
+        if (incomingDevEmail && incomingPkg) {
+          const dupSnap = await db.collection('apps').where('package', '==', incomingPkg).get();
+          for (const doc of dupSnap.docs) {
+            const d = doc.data() as Record<string, unknown>;
+            const docDev = String(d.developerEmail || '').trim().toLowerCase();
+            const docNameNorm = String(d.name || '').trim().toLowerCase();
+            if (docDev === incomingDevEmail && (!isGenericPkg || (incomingNameNorm && docNameNorm === incomingNameNorm))) {
+              existingDocId = doc.id;
+              existingData = d;
+              break;
+            }
+          }
+        }
+
+        if (existingDocId && existingData) {
+          const mergeUpdate: Record<string, unknown> = {
+            ...body,
+            downloadCount: Number(existingData.downloadCount || 0),
+            reviewCount: Number(existingData.reviewCount || 0),
+            rating: existingData.rating || body.rating || '0.0',
+            grossRevenue: Number(existingData.grossRevenue || 0),
+          };
+          await db.collection('apps').doc(existingDocId).update(mergeUpdate);
+          let finalData: Record<string, unknown> = { ...existingData, ...mergeUpdate };
+          if (ai && aiAutoReviewEnabled && finalData.status === 'pending') {
+            try {
+              const review = await reviewAppWithAIManager({ id: existingDocId, ...finalData });
+              const patch: Record<string, unknown> = {
+                status: review.decision,
+                aiReview: review,
+                rejectionReason: review.decision === 'rejected' ? review.reason : '',
+              };
+              await db.collection('apps').doc(existingDocId).update(patch);
+              finalData = { ...finalData, ...patch };
+              recordAIManagerLog(existingDocId, finalData, review);
+              await saveAIManagerConfig();
+            } catch (aiErr) {
+              console.warn('Auto AI Manager review skipped on dedup update POST /api/apps:', (aiErr as Error).message);
+            }
+          }
+          res.status(200).json({ success: true, updatedExisting: true, id: existingDocId, ...finalData });
+          return;
+        }
+
         const docRef = await db.collection('apps').add(body);
         let finalData = { ...body };
         if (ai && aiAutoReviewEnabled && finalData.status === 'pending') {

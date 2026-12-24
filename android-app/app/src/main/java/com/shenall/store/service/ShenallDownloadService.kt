@@ -158,6 +158,7 @@ class ShenallDownloadService : Service() {
                 val result = repository.downloadApk(
                     rawUrl = downloadUrl,
                     appTitle = app.name,
+                    packageName = app.packageName,
                     isCancelled = { cancelledTaskIds.contains(taskId) }
                 ) { pct, msg ->
                     if (!cancelledTaskIds.contains(taskId)) {

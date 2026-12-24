@@ -2126,20 +2126,14 @@ async function startUpdateScan(file, appName) {
                                         newVersion = oldVersion + '.1';
                                     }
                                 }
-                                const simulatedPatchSize = (body.apkSize * 0.05 / (1024 * 1024)).toFixed(1) + " MB"; // ขนาดแพตช์ 5% ของไฟล์เต็ม
-
                                 const updateRes = await fetch(`${API_BASE_URL}/api/apps/${updatingAppId}`, {
                                     method: 'PUT',
                                     headers: { 'Content-Type': 'application/json' },
                                     body: JSON.stringify({
                                         apkUrl: body.apkUrl,
                                         size: (body.apkSize / (1024 * 1024)).toFixed(1) + " MB",
-                                        version: newVersion, // อัปเดตเวอร์ชัน
-                                        patch: {
-                                            fromVersion: oldVersion,
-                                            url: body.apkUrl.replace(/\.(apk|aab)$/i, '') + '_patch.bspatch', 
-                                            size: simulatedPatchSize
-                                        },
+                                        version: newVersion,
+                                        patch: null,
                                         timestamp: new Date().toISOString()
                                     })
                                 });

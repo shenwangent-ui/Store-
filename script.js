@@ -130,6 +130,92 @@ const ShenallBridge = {
 };
 window.ShenallBridge = ShenallBridge;
 
+function getLiveInstalledApps() {
+    if (!ShenallBridge.isAndroidApp()) {
+        try {
+            if (localStorage.getItem('shenall_installed_apps')) {
+                localStorage.removeItem('shenall_installed_apps');
+            }
+        } catch {}
+        return [];
+    }
+
+    const nativeMap = ShenallBridge.getInstalledMap() || {};
+    const catalog = Array.isArray(window.appDatabase) ? window.appDatabase : [];
+    let prevList = [];
+    try {
+        prevList = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+        if (!Array.isArray(prevList)) prevList = [];
+    } catch {
+        prevList = [];
+    }
+
+    const synced = [];
+    const seenPkgs = new Set();
+
+    Object.keys(nativeMap).forEach(pkg => {
+        if (!pkg || seenPkgs.has(pkg)) return;
+        const storeMatch = catalog.find(a => a && a.package === pkg);
+        const prevMatch = prevList.find(a => a && a.package === pkg);
+        if (!storeMatch && !prevMatch) return;
+        seenPkgs.add(pkg);
+        const source = storeMatch || prevMatch;
+        synced.push({
+            title: source.name || source.title || pkg,
+            name: source.name || source.title || pkg,
+            package: pkg,
+            version: nativeMap[pkg] || source.version || '1.0.0',
+            iconUrl: source.iconUrl || '',
+            icon: source.icon || '📱',
+            bgClass: source.bgClass || '',
+            size: source.size || '0 MB'
+        });
+    });
+
+    try {
+        localStorage.setItem('shenall_installed_apps', JSON.stringify(synced));
+    } catch {}
+    return synced;
+}
+
+function findInstalledApp(app) {
+    if (!app) return null;
+    const installed = getLiveInstalledApps();
+    if (!installed.length) return null;
+    const pkg = String(app.package || '').trim();
+    const title = String(app.name || app.title || '').trim();
+    return installed.find(a =>
+        (pkg && a.package === pkg) ||
+        (title && (a.title === title || a.name === title))
+    ) || null;
+}
+
+function syncLiveInstalledAndUi() {
+    getLiveInstalledApps();
+    if (typeof updateActivityBadges === 'function') updateActivityBadges();
+    if (typeof hydrateHeroSpotlight === 'function') hydrateHeroSpotlight();
+    if (typeof renderApps === 'function' && Array.isArray(window.appDatabase) && window.appDatabase.length > 0) {
+        const activeCatBtn = document.querySelector('#category-tabs button.bg-white, #category-tabs button.dark\\:bg-zinc-800');
+        const activeCat = activeCatBtn?.getAttribute('data-category') || 'all';
+        renderApps(activeCat);
+    }
+    const manageView = document.getElementById('view-manage-apps');
+    if (manageView && !manageView.classList.contains('hidden')) {
+        if (typeof renderInstalledApps === 'function') renderInstalledApps();
+        if (typeof renderUpdateApps === 'function') renderUpdateApps();
+    }
+    const detailView = document.getElementById('view-app-detail');
+    if (detailView && !detailView.classList.contains('hidden') && currentApp && currentApp.title) {
+        openAppDetail(currentApp.title, null, null, null, null, null, null, true);
+    }
+}
+
+window.addEventListener('focus', syncLiveInstalledAndUi);
+window.addEventListener('pageshow', syncLiveInstalledAndUi);
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) syncLiveInstalledAndUi();
+});
+
 window.onShenallNativeProgress = function (percent, statusMsg, stage) {
     const bar = document.getElementById('progressBar');
     const pctText = document.getElementById('progressText');
@@ -159,6 +245,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (ShenallBridge.isAndroidApp()) {
         document.documentElement.classList.add('shenall-android-app');
     }
+    getLiveInstalledApps();
+    if (typeof updateActivityBadges === 'function') updateActivityBadges();
     loadSettings(); // โหลดการตั้งค่าเมื่อเปิดแอป
     const urlParams = new URLSearchParams(window.location.search);
     const appId = urlParams.get('id'); // 🌟 รองรับ Deep link เข้าหน้าแอปตรงๆ
@@ -366,6 +454,7 @@ function checkUserLoginState() {
             devSection.innerHTML = '';
         }
     }
+    if (typeof updateActivityBadges === 'function') updateActivityBadges();
 }
 
 async function loadStoreDeveloperProfileSection(user) {
@@ -585,8 +674,7 @@ function handleSearch(query) {
             ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
             : fallbackEmoji;
         const jsName = (app.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
-        const inst = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
+        const inst = findInstalledApp(app);
         const searchCtaLabel = getAppCtaLabel(app, inst);
 
         row.innerHTML = `
@@ -728,8 +816,14 @@ function hydrateHeroSpotlight() {
     }
     if (installBtn) {
         installBtn.classList.remove('hidden');
-        if (isPaidApp(featured) && !isAppPurchased(featured)) {
-            installBtn.textContent = `ซื้อ ${formatBaht(featured.price)}`;
+        const heroInst = findInstalledApp(featured);
+        if (heroInst) {
+            const heroHasUpdate = Boolean(featured.version && heroInst.version && featured.version !== heroInst.version);
+            installBtn.textContent = heroHasUpdate ? 'อัปเดตเลย' : 'เปิด';
+        } else if (isPaidApp(featured) && !isAppPurchased(featured)) {
+            installBtn.textContent = isAppPendingVerification(featured)
+                ? `รอตรวจสลิป`
+                : `ซื้อ ${formatBaht(featured.price)}`;
         } else {
             installBtn.textContent = `รับเลย (${featured.size || 'APK'})`;
         }
@@ -747,8 +841,7 @@ function quickInstallFromCard(appName) {
         return;
     }
 
-    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
-    const installedApp = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
+    const installedApp = findInstalledApp(app);
     const isInstalled = Boolean(installedApp);
     const isUpdate = Boolean(installedApp && app.version && installedApp.version && app.version !== installedApp.version);
 
@@ -824,8 +917,7 @@ function createAppCardHtml(app, extraClass = '') {
         ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
         : fallbackEmoji;
 
-    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
-    const inst = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
+    const inst = findInstalledApp(app);
     const ctaLabel = getAppCtaLabel(app, inst);
 
     return `
@@ -856,8 +948,7 @@ function createNewReleaseCardHtml(app) {
     const displayIcon = isImageSrc(app.iconUrl)
         ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
         : fallbackEmoji;
-    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
-    const inst = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
+    const inst = findInstalledApp(app);
     const ctaLabel = getAppCtaLabel(app, inst);
 
     return `
@@ -887,8 +978,7 @@ function createTopAppCardHtml(app, rank) {
         ? `<img src="${escapeHtml(app.iconUrl)}" class="w-full h-full object-cover" onerror="this.parentElement.textContent='${fallbackEmoji}'">`
         : fallbackEmoji;
     const rankStr = String(rank).padStart(2, '0');
-    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
-    const inst = installed.find(a => a.package === app.package || a.title === app.name || a.name === app.name);
+    const inst = findInstalledApp(app);
     const ctaLabel = getAppCtaLabel(app, inst);
 
     return `
@@ -1757,8 +1847,7 @@ function openAppDetail(title, fallbackIcon, fallbackSize, fallbackDev, fallbackD
     if (hasDownloadedLocally) baseDownloads += 1;
     document.getElementById('detail-downloads').innerText = formatNumber(baseDownloads) + '+';
 
-    let installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
-    let installedApp = installed.find(a => a.package === app.package || a.title === titleText || a.name === titleText);
+    let installedApp = findInstalledApp(app);
 
     let isUpdate = false;
     let isInstalled = false;
@@ -1899,6 +1988,13 @@ function isSameOriginDownloadUrl(url) {
     }
 }
 
+function buildSafeApkFileName(appMeta) {
+    const raw = String((appMeta && (appMeta.package || appMeta.title || appMeta.name || appMeta.id)) || '').trim();
+    const cleaned = raw.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^_+|_+$/g, '');
+    const base = cleaned || (appMeta && appMeta.id ? `shenall_${String(appMeta.id).replace(/[^a-zA-Z0-9._-]/g, '_')}` : 'shenall_app');
+    return `${base}.apk`;
+}
+
 function triggerHiddenBrowserDownload(url, fileName) {
     if (!url || url.startsWith('#')) return;
     try {
@@ -1980,7 +2076,7 @@ const ShenallBgDownloader = {
             stage: 'downloading',
             statusText: 'กำลังเชื่อมต่อเซิร์ฟเวอร์...',
             blobUrl: null,
-            fileName: `${(appMeta.package || appMeta.title || 'shenall_app').replace(/[^a-zA-Z0-9._-]/g, '_')}.apk`,
+            fileName: buildSafeApkFileName(appMeta),
             abortController,
             timer: null,
             browserDownloadTriggered: false
@@ -2144,19 +2240,23 @@ const ShenallBgDownloader = {
             }).catch(() => {});
         }
 
-        let installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
-        installed = installed.filter(a => a.package !== appMeta.package && a.title !== appMeta.title);
-        installed.unshift({
-            title: appMeta.title,
-            name: appMeta.name,
-            package: appMeta.package,
-            version: appMeta.version,
-            iconUrl: appMeta.iconUrl,
-            icon: appMeta.icon,
-            bgClass: appMeta.bgClass,
-            size: appMeta.size
-        });
-        localStorage.setItem('shenall_installed_apps', JSON.stringify(installed));
+        if (ShenallBridge.isAndroidApp()) {
+            let installed = getLiveInstalledApps();
+            installed = installed.filter(a => a.package !== appMeta.package && a.title !== appMeta.title);
+            installed.unshift({
+                title: appMeta.title,
+                name: appMeta.name,
+                package: appMeta.package,
+                version: appMeta.version,
+                iconUrl: appMeta.iconUrl,
+                icon: appMeta.icon,
+                bgClass: appMeta.bgClass,
+                size: appMeta.size
+            });
+            localStorage.setItem('shenall_installed_apps', JSON.stringify(installed));
+        } else {
+            try { localStorage.removeItem('shenall_installed_apps'); } catch {}
+        }
         updateActivityBadges();
     },
 
@@ -2441,7 +2541,7 @@ async function startDownloadFlow(titleOverride = null, sizeOverride = null) {
         finalSize = currentApp.downloads[currentArch].size;
     }
 
-    if (isUpdate && currentApp.patch) {
+    if (isUpdate && currentApp.patch && currentApp.patch.url && !/_patch\.bspatch$/i.test(currentApp.patch.url)) {
         finalUrl = currentApp.patch.url;
         finalSize = currentApp.patch.size;
         isDelta = true;
@@ -2467,6 +2567,13 @@ async function startDownloadFlow(titleOverride = null, sizeOverride = null) {
 
     const appTitle = titleOverride || currentApp.title;
     const appSize = sizeOverride || finalSize;
+    if (!ShenallBridge.isAndroidApp() && !isStaticStoreHost() && currentApp.id && finalUrl && !finalUrl.startsWith('#')) {
+        const proxyParams = new URLSearchParams({
+            arch: currentArch || 'arm64',
+            ...(buyerEmail ? { email: buyerEmail } : {})
+        });
+        finalUrl = `${getStoreApiBase()}/api/apps/${encodeURIComponent(currentApp.id)}/download-file?${proxyParams.toString()}`;
+    }
     currentApp.fullApkUrl = finalUrl || currentApp.apkUrl;
     currentApp.finalDownloadUrl = finalUrl;
 
@@ -2819,7 +2926,7 @@ function triggerSystemInstall() {
     closeModal();
     let downloadUrl = currentApp.finalDownloadUrl;
     if (downloadUrl && !downloadUrl.startsWith('#')) {
-        triggerHiddenBrowserDownload(downloadUrl, `${currentApp.package || currentApp.title || 'shenall_app'}.apk`);
+        triggerHiddenBrowserDownload(downloadUrl, buildSafeApkFileName(currentApp));
     }
 }
 
@@ -2894,10 +3001,13 @@ function switchManageTab(tab) {
 function renderInstalledApps() {
     const listInst = document.getElementById('manage-installed-list');
     if (!listInst) return;
-    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    const installed = getLiveInstalledApps();
 
     if (installed.length === 0) {
-        listInst.innerHTML = '<div class="p-10 text-center text-sm text-slate-500 dark:text-zinc-400">ยังไม่มีแอปที่ติดตั้งผ่าน Shenall</div>';
+        const emptyHint = ShenallBridge.isAndroidApp()
+            ? 'ยังไม่มีแอปที่ติดตั้งในเครื่องผ่าน Shenall'
+            : 'บนเว็บเบราว์เซอร์ ระบบจะแสดงปุ่ม "รับ" เสมอเพื่อให้ดาวน์โหลดหรือติดตั้งใหม่ได้ทุกเมื่อหลังลบแอปออกจากเครื่อง';
+        listInst.innerHTML = `<div class="p-10 text-center text-sm text-slate-500 dark:text-zinc-400 leading-relaxed">${emptyHint}</div>`;
         return;
     }
 
@@ -2933,11 +3043,11 @@ function renderInstalledApps() {
 }
 
 function uninstallApp(title) {
-    let installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    let installed = getLiveInstalledApps();
     installed = installed.filter(a => a.title !== title && a.name !== title);
     localStorage.setItem('shenall_installed_apps', JSON.stringify(installed));
     renderInstalledApps();
-    updateActivityBadges();
+    syncLiveInstalledAndUi();
     showToast(`ถอนการติดตั้ง ${title} แล้ว`);
 }
 
@@ -2955,7 +3065,7 @@ function loadReviews(appName) {
 }
 
 function getAvailableAppUpdates() {
-    const installed = JSON.parse(localStorage.getItem('shenall_installed_apps') || '[]');
+    const installed = getLiveInstalledApps();
     const catalog = Array.isArray(window.appDatabase) ? window.appDatabase : [];
     const updates = [];
 
