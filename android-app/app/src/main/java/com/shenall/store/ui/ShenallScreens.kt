@@ -217,6 +217,7 @@ fun ShenallStoreRoot(
                     app = selectedApp,
                     installedVersion = installedPackages[selectedApp.packageName],
                     purchasedAppIds = purchasedAppIds,
+                    pendingPurchaseIds = pendingPurchaseIds,
                     userSession = userSession,
                     snackbarHostState = snackbarHostState,
                     onBack = { onSelectApp(null) },
@@ -233,6 +234,7 @@ fun ShenallStoreRoot(
                         selectedCategory = selectedCategory,
                         installedPackages = installedPackages,
                         purchasedAppIds = purchasedAppIds,
+                        pendingPurchaseIds = pendingPurchaseIds,
                         onSelectCategory = { selectedCategory = it },
                         onOpenApp = { onSelectApp(it) },
                         onActionClick = { app ->
@@ -250,6 +252,7 @@ fun ShenallStoreRoot(
                         apps = apps,
                         installedPackages = installedPackages,
                         purchasedAppIds = purchasedAppIds,
+                        pendingPurchaseIds = pendingPurchaseIds,
                         onOpenApp = { onSelectApp(it) },
                         onActionClick = { app ->
                             val inst = installedPackages[app.packageName]
@@ -312,6 +315,7 @@ fun ShenallStoreRoot(
                 (checkoutApp.packageName.isNotBlank() && pendingPurchaseIds.contains(checkoutApp.packageName)),
             isSubmittingSlip = isSubmittingSlip,
             onDismiss = onDismissCheckout,
+            onStartVeloIdLogin = onStartVeloIdLogin,
             onPickSlip = { onPickSlip(checkoutApp) },
             onRefreshStatus = { onRefreshCheckoutStatus(checkoutApp) }
         )
@@ -544,6 +548,7 @@ private fun DiscoverScreen(
     selectedCategory: String,
     installedPackages: Map<String, String>,
     purchasedAppIds: Set<String>,
+    pendingPurchaseIds: Set<String>,
     onSelectCategory: (String) -> Unit,
     onOpenApp: (StoreApp) -> Unit,
     onActionClick: (StoreApp) -> Unit
@@ -657,12 +662,17 @@ private fun DiscoverScreen(
                                     Text(s.heroExplore, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                                 if (featuredApp != null) {
-                                    val heroInstalled = installedPackages.containsKey(featuredApp.packageName)
-                                    val heroNeedsPurchase = featuredApp.isPaid &&
-                                        !featuredApp.isPurchased &&
-                                        !purchasedAppIds.contains(featuredApp.id) &&
-                                        !purchasedAppIds.contains(featuredApp.packageName) &&
-                                        !heroInstalled
+                                    val heroInstVer = installedPackages[featuredApp.packageName]
+                                    val heroInstalled = heroInstVer != null
+                                    val heroHasUpdate = heroInstVer != null && compareVersions(featuredApp.version, heroInstVer) > 0
+                                    val heroOwned = !featuredApp.isPaid ||
+                                        featuredApp.isPurchased ||
+                                        purchasedAppIds.contains(featuredApp.id) ||
+                                        (featuredApp.packageName.isNotBlank() && purchasedAppIds.contains(featuredApp.packageName))
+                                    val heroPending = !heroOwned && (
+                                        pendingPurchaseIds.contains(featuredApp.id) ||
+                                            (featuredApp.packageName.isNotBlank() && pendingPurchaseIds.contains(featuredApp.packageName))
+                                        )
                                     OutlinedButton(
                                         onClick = { onActionClick(featuredApp) },
                                         shape = RoundedCornerShape(99.dp),
@@ -672,8 +682,10 @@ private fun DiscoverScreen(
                                     ) {
                                         Text(
                                             text = when {
-                                                heroInstalled -> s.heroOpen
-                                                heroNeedsPurchase -> s.heroBuyNow(featuredApp.formattedPrice())
+                                                heroHasUpdate && heroOwned -> s.ctaUpdate
+                                                heroInstalled && !heroHasUpdate -> s.heroOpen
+                                                heroPending -> s.ctaPending
+                                                !heroOwned -> s.heroBuyNow(featuredApp.formattedPrice())
                                                 else -> s.heroGetNow
                                             },
                                             fontSize = 12.sp,
@@ -780,6 +792,7 @@ private fun DiscoverScreen(
                                 app = app,
                                 installedVersion = installedPackages[app.packageName],
                                 purchasedAppIds = purchasedAppIds,
+                                pendingPurchaseIds = pendingPurchaseIds,
                                 onOpen = { onOpenApp(app) },
                                 onAction = { onActionClick(app) }
                             )
@@ -805,6 +818,7 @@ private fun DiscoverScreen(
                                 app = app,
                                 installedVersion = installedPackages[app.packageName],
                                 purchasedAppIds = purchasedAppIds,
+                                pendingPurchaseIds = pendingPurchaseIds,
                                 onOpen = { onOpenApp(app) },
                                 onAction = { onActionClick(app) }
                             )
@@ -837,6 +851,7 @@ private fun DiscoverScreen(
                                 app = app,
                                 installedVersion = installedPackages[app.packageName],
                                 purchasedAppIds = purchasedAppIds,
+                                pendingPurchaseIds = pendingPurchaseIds,
                                 onOpen = { onOpenApp(app) },
                                 onAction = { onActionClick(app) }
                             )
@@ -895,6 +910,7 @@ private fun DiscoverScreen(
                             app = app,
                             installedVersion = installedPackages[app.packageName],
                             purchasedAppIds = purchasedAppIds,
+                            pendingPurchaseIds = pendingPurchaseIds,
                             onOpen = { onOpenApp(app) },
                             onAction = { onActionClick(app) }
                         )
@@ -913,6 +929,7 @@ private fun HorizontalAppCard(
     app: StoreApp,
     installedVersion: String?,
     purchasedAppIds: Set<String>,
+    pendingPurchaseIds: Set<String>,
     onOpen: () -> Unit,
     onAction: () -> Unit
 ) {
@@ -992,6 +1009,7 @@ private fun HorizontalAppCard(
                     app = app,
                     installedVersion = installedVersion,
                     purchasedAppIds = purchasedAppIds,
+                    pendingPurchaseIds = pendingPurchaseIds,
                     onClick = onAction
                 )
             }
@@ -1006,6 +1024,7 @@ private fun AppRankRow(
     app: StoreApp,
     installedVersion: String?,
     purchasedAppIds: Set<String>,
+    pendingPurchaseIds: Set<String>,
     onOpen: () -> Unit,
     onAction: () -> Unit
 ) {
@@ -1063,6 +1082,7 @@ private fun AppRankRow(
             app = app,
             installedVersion = installedVersion,
             purchasedAppIds = purchasedAppIds,
+            pendingPurchaseIds = pendingPurchaseIds,
             onClick = onAction
         )
     }
@@ -1073,31 +1093,37 @@ private fun ActionCompactButton(
     app: StoreApp,
     installedVersion: String?,
     purchasedAppIds: Set<String>,
+    pendingPurchaseIds: Set<String>,
     onClick: () -> Unit
 ) {
     val s = LocalUiStrings.current
     val needsUpdate = installedVersion != null && compareVersions(app.version, installedVersion) > 0
     val isInstalled = installedVersion != null
-    val needsPurchase = app.isPaid &&
-        !app.isPurchased &&
-        !purchasedAppIds.contains(app.id) &&
-        !purchasedAppIds.contains(app.packageName) &&
-        !isInstalled
+    val isOwned = !app.isPaid ||
+        app.isPurchased ||
+        purchasedAppIds.contains(app.id) ||
+        (app.packageName.isNotBlank() && purchasedAppIds.contains(app.packageName))
+    val isPending = !isOwned && (
+        pendingPurchaseIds.contains(app.id) ||
+            (app.packageName.isNotBlank() && pendingPurchaseIds.contains(app.packageName))
+        )
+    val needsPurchase = !isOwned && (!isInstalled || needsUpdate)
 
     val label = when {
-        needsUpdate -> s.ctaUpdate
-        isInstalled -> s.ctaOpen
+        needsUpdate && isOwned -> s.ctaUpdate
+        isInstalled && !needsUpdate -> s.ctaOpen
+        isPending -> s.ctaPending
         needsPurchase -> app.formattedPrice()
         else -> s.ctaGet
     }
     val bgColor = when {
-        needsUpdate -> ShenallColors.AmberStar.copy(alpha = 0.16f)
-        isInstalled -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)
+        (needsUpdate && isOwned) || isPending -> ShenallColors.AmberStar.copy(alpha = 0.16f)
+        isInstalled && !needsUpdate -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)
         else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
     }
     val textColor = when {
-        needsUpdate -> ShenallColors.AmberStar
-        isInstalled -> MaterialTheme.colorScheme.onBackground
+        (needsUpdate && isOwned) || isPending -> ShenallColors.AmberStar
+        isInstalled && !needsUpdate -> MaterialTheme.colorScheme.onBackground
         else -> MaterialTheme.colorScheme.primary
     }
 
@@ -1122,6 +1148,7 @@ private fun SearchScreen(
     apps: List<StoreApp>,
     installedPackages: Map<String, String>,
     purchasedAppIds: Set<String>,
+    pendingPurchaseIds: Set<String>,
     onOpenApp: (StoreApp) -> Unit,
     onActionClick: (StoreApp) -> Unit
 ) {
@@ -1183,6 +1210,7 @@ private fun SearchScreen(
                         app = app,
                         installedVersion = installedPackages[app.packageName],
                         purchasedAppIds = purchasedAppIds,
+                        pendingPurchaseIds = pendingPurchaseIds,
                         onOpen = { onOpenApp(app) },
                         onAction = { onActionClick(app) }
                     )
@@ -1695,6 +1723,7 @@ private fun AppDetailScreen(
     app: StoreApp,
     installedVersion: String?,
     purchasedAppIds: Set<String>,
+    pendingPurchaseIds: Set<String>,
     userSession: UserSession?,
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
@@ -1721,11 +1750,15 @@ private fun AppDetailScreen(
 
     val isInstalled = installedVersion != null
     val hasUpdate = isInstalled && compareVersions(app.version, installedVersion ?: "0") > 0
-    val needsPurchase = app.isPaid &&
-        !app.isPurchased &&
-        !purchasedAppIds.contains(app.id) &&
-        !purchasedAppIds.contains(app.packageName) &&
-        !isInstalled
+    val isOwned = !app.isPaid ||
+        app.isPurchased ||
+        purchasedAppIds.contains(app.id) ||
+        (app.packageName.isNotBlank() && purchasedAppIds.contains(app.packageName))
+    val isPending = !isOwned && (
+        pendingPurchaseIds.contains(app.id) ||
+            (app.packageName.isNotBlank() && pendingPurchaseIds.contains(app.packageName))
+        )
+    val needsPurchase = !isOwned && (!isInstalled || hasUpdate)
 
     Column(
         modifier = Modifier
@@ -1866,8 +1899,9 @@ private fun AppDetailScreen(
                 ) {
                     Text(
                         text = when {
-                            hasUpdate -> s.detailUpdateBtn(app.version, app.primaryDownloadSize(selectedArch))
-                            isInstalled -> s.detailOpenBtn(installedVersion ?: "")
+                            hasUpdate && isOwned -> s.detailUpdateBtn(app.version, app.primaryDownloadSize(selectedArch))
+                            isInstalled && !hasUpdate -> s.detailOpenBtn(installedVersion ?: "")
+                            isPending -> s.detailPendingBtn(app.formattedPrice(true))
                             needsPurchase -> s.detailBuyBtn(app.formattedPrice(true), app.primaryDownloadSize(selectedArch))
                             else -> s.detailInstallBtn(app.primaryDownloadSize(selectedArch))
                         },
@@ -1876,7 +1910,7 @@ private fun AppDetailScreen(
                     )
                 }
 
-                if (app.isPaid && !needsPurchase && !isInstalled) {
+                if (app.isPaid && isOwned && !isInstalled) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = s.detailPurchasedHint,
@@ -2457,6 +2491,7 @@ private fun PromptPayCheckoutSheet(
     isPendingVerification: Boolean,
     isSubmittingSlip: Boolean,
     onDismiss: () -> Unit,
+    onStartVeloIdLogin: () -> Unit,
     onPickSlip: () -> Unit,
     onRefreshStatus: () -> Unit
 ) {
@@ -2465,12 +2500,20 @@ private fun PromptPayCheckoutSheet(
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val iconUrl = repository.resolveAssetUrl(app.iconUrl)
+    val isSignedIn = userSession != null &&
+        userSession.provider != "guest" &&
+        userSession.email.isNotBlank() &&
+        userSession.email.trim().lowercase() != "guest@shenall.store"
 
     var qrInfo by remember(app.id) { mutableStateOf<PromptPayQrInfo?>(null) }
     var qrError by remember(app.id) { mutableStateOf<String?>(null) }
-    var isLoadingQr by remember(app.id) { mutableStateOf(true) }
+    var isLoadingQr by remember(app.id) { mutableStateOf(false) }
 
-    LaunchedEffect(app.id, paymentConfig.promptPayId) {
+    LaunchedEffect(app.id, isSignedIn, paymentConfig.promptPayId) {
+        if (!isSignedIn) {
+            isLoadingQr = false
+            return@LaunchedEffect
+        }
         isLoadingQr = true
         qrError = null
         val result = withContext(Dispatchers.IO) { repository.fetchPromptPayQr(app.id) }
@@ -2571,157 +2614,212 @@ private fun PromptPayCheckoutSheet(
                 )
             }
 
-            if (isPendingVerification) {
+            if (!isSignedIn) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = ShenallColors.AmberStar.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, ShenallColors.AmberStar.copy(alpha = 0.45f))
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = s.checkoutPendingNotice,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ShenallColors.AmberStar
-                        )
-                        OutlinedButton(
-                            onClick = onRefreshStatus,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(s.checkoutRefreshStatus, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            val currentQr = qrInfo
-            if (isLoadingQr) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            } else if (qrBitmap != null && currentQr != null) {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White)
-                                .padding(10.dp)
-                        ) {
-                            Image(
-                                bitmap = qrBitmap,
-                                contentDescription = "PromptPay QR",
-                                modifier = Modifier.size(170.dp),
-                                contentScale = ContentScale.Fit
-                            )
-                        }
-                        Text(
-                            text = currentQr.promptPayName.ifBlank { paymentConfig.promptPayName },
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = currentQr.promptPayId,
-                                fontSize = 13.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            TextButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(currentQr.promptPayId))
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        s.checkoutCopiedPromptPay,
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            ) {
-                                Text(s.checkoutCopyPromptPay, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = ShenallColors.AmberStar.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, ShenallColors.AmberStar.copy(alpha = 0.4f))
-                ) {
                     Text(
-                        text = qrError ?: s.checkoutGatewayWarning,
+                        text = s.checkoutGuestNotice,
                         fontSize = 12.sp,
-                        lineHeight = 17.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = ShenallColors.AmberStar,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
-            }
 
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Row(
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(s.checkoutBuyerLabel, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = s.guestLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onStartVeloIdLogin,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .height(50.dp)
                 ) {
-                    Text(s.checkoutBuyerLabel, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        text = userSession?.email ?: "-",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
+                        text = s.checkoutLoginCta,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
-            }
+            } else {
+                if (isPendingVerification) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = ShenallColors.AmberStar.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, ShenallColors.AmberStar.copy(alpha = 0.45f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = s.checkoutPendingNotice,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ShenallColors.AmberStar
+                            )
+                            OutlinedButton(
+                                onClick = onRefreshStatus,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(s.checkoutRefreshStatus, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
 
-            if (isSubmittingSlip) {
-                Text(
-                    text = s.checkoutUploadingSlip,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
+                val currentQr = qrInfo
+                if (isLoadingQr) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else if (qrBitmap != null && currentQr != null) {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White)
+                                    .padding(10.dp)
+                            ) {
+                                Image(
+                                    bitmap = qrBitmap,
+                                    contentDescription = "PromptPay QR",
+                                    modifier = Modifier.size(170.dp),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+                            Text(
+                                text = currentQr.promptPayName.ifBlank { paymentConfig.promptPayName },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = currentQr.promptPayId,
+                                    fontSize = 13.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(currentQr.promptPayId))
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            s.checkoutCopiedPromptPay,
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                ) {
+                                    Text(s.checkoutCopyPromptPay, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ShenallColors.AmberStar.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, ShenallColors.AmberStar.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = qrError ?: s.checkoutGatewayWarning,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = ShenallColors.AmberStar,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
 
-            Button(
-                onClick = onPickSlip,
-                enabled = qrBitmap != null && !isSubmittingSlip,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-            ) {
-                Text(
-                    text = s.checkoutPayCta(app.formattedPrice(true)),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(s.checkoutBuyerLabel, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = userSession?.email ?: "-",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+
+                if (isSubmittingSlip) {
+                    Text(
+                        text = s.checkoutUploadingSlip,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Button(
+                    onClick = onPickSlip,
+                    enabled = qrBitmap != null && !isSubmittingSlip,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    Text(
+                        text = s.checkoutPayCta(app.formattedPrice(true)),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }

@@ -11,6 +11,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -282,6 +283,25 @@ class MainActivity : AppCompatActivity() {
             purchasedAppIds = owned
             pendingPurchaseIds = pendingSet
             installedPackages = withContext(Dispatchers.IO) { repository.getInstalledPackagesMap() }
+
+            val activeCheckout = checkoutApp
+            if (activeCheckout != null) {
+                val refreshed = if (result.syncStatus == com.shenall.store.model.SyncStatus.LIVE_SYNCED) {
+                    result.apps.firstOrNull { it.id == activeCheckout.id } ?: activeCheckout
+                } else {
+                    activeCheckout
+                }
+                val isNowOwned = !refreshed.isPaid ||
+                    refreshed.isPurchased ||
+                    owned.contains(refreshed.id) ||
+                    (refreshed.packageName.isNotBlank() && owned.contains(refreshed.packageName))
+                if (isNowOwned) {
+                    checkoutApp = null
+                    snackbarHostState.showSnackbar("บัญชีนี้ซื้อแอป ${refreshed.name} แล้ว พร้อมติดตั้งทันที")
+                } else {
+                    checkoutApp = refreshed
+                }
+            }
         }
     }
 
@@ -290,7 +310,6 @@ class MainActivity : AppCompatActivity() {
         if (app.isPurchased) return true
         if (purchasedAppIds.contains(app.id)) return true
         if (app.packageName.isNotBlank() && purchasedAppIds.contains(app.packageName)) return true
-        if (app.packageName.isNotBlank() && installedPackages.containsKey(app.packageName)) return true
         return false
     }
 
@@ -310,13 +329,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun startNativeDownload(app: StoreApp, arch: String) {
         if (!isOwnedApp(app)) {
-            val currentUser = userSession
-            if (currentUser == null || currentUser.provider == "guest" || currentUser.email.isBlank()) {
-                lifecycleScope.launch {
-                    snackbarHostState.showSnackbar(stringsForLanguage(language).checkoutLoginRequired)
-                }
-                return
-            }
             checkoutApp = app
             return
         }

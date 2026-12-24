@@ -248,7 +248,7 @@ class StoreRepository(private val context: Context) {
                         amount = obj.optDouble("amount", 0.0),
                         paymentMethod = obj.optString("paymentMethod", "PromptPay QR"),
                         purchasedAt = obj.optString("purchasedAt", ""),
-                        status = obj.optString("status", "paid"),
+                        status = obj.optString("status", "paid").trim().lowercase(),
                         slipUrl = obj.optString("slipUrl", "")
                     )
                 )
@@ -469,8 +469,10 @@ class StoreRepository(private val context: Context) {
                         version = obj.optString("version", "1.0.0"),
                         androidVersion = obj.optString("androidVersion", "8.0 ขึ้นไป"),
                         bgClass = obj.optString("bgClass", ""),
-                        priceType = obj.optString("priceType", "free"),
-                        price = obj.optDouble("price", 0.0),
+                        priceType = obj.optString("priceType", "free").trim().lowercase(),
+                        price = obj.optDouble("price", Double.NaN).let { d ->
+                            if (!d.isNaN()) d else obj.optString("price", "0").trim().toDoubleOrNull() ?: 0.0
+                        }.coerceAtLeast(0.0),
                         isPurchased = obj.optBoolean("isPurchased", false),
                         timestamp = obj.optString("timestamp", ""),
                         archVariants = archList

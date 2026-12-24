@@ -39,7 +39,7 @@ data class StoreApp(
     val archVariants: List<ArchVariant> = emptyList()
 ) {
     val isPaid: Boolean
-        get() = priceType == "paid" && price > 0.0
+        get() = priceType.trim().equals("paid", ignoreCase = true) && price > 0.0
 
     fun formattedPrice(forceDecimals: Boolean = false): String {
         if (price <= 0.0) return "ฟรี"
