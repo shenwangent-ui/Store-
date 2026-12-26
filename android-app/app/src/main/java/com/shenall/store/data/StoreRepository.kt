@@ -15,6 +15,7 @@ import com.shenall.store.model.PaymentSessionInfo
 import com.shenall.store.model.PromptPayQrInfo
 import com.shenall.store.model.PurchaseRecord
 import com.shenall.store.model.StoreApp
+import com.shenall.store.model.StripePaymentStatus
 import com.shenall.store.model.SyncStatus
 import com.shenall.store.model.UserSession
 import org.json.JSONArray
@@ -266,6 +267,9 @@ class StoreRepository(private val context: Context) {
         return try {
             val obj = JSONObject(res.body)
             PaymentConfig(
+                paymentProvider = obj.optString("paymentProvider", "promptpay_slip"),
+                stripeConfigured = obj.optBoolean("stripeConfigured", false),
+                stripeMode = obj.optString("stripeMode", ""),
                 promptPayConfigured = obj.optBoolean("promptPayConfigured", false),
                 promptPayId = obj.optString("promptPayId", ""),
                 promptPayName = obj.optString("promptPayName", "Shenall Store"),
@@ -273,6 +277,103 @@ class StoreRepository(private val context: Context) {
             )
         } catch (_: Exception) {
             PaymentConfig()
+        }
+    }
+
+    fun createStripePromptPay(
+        appId: String,
+        buyerEmail: String,
+        buyerName: String
+    ): Result<PromptPayQrInfo> {
+        val payload = JSONObject().apply {
+            put("appId", appId)
+            put("buyerEmail", buyerEmail.trim().lowercase())
+            put("buyerName", buyerName.trim().ifBlank { "Shenall User" })
+        }
+        val res = executeHttp(
+            "$activeBaseUrl/api/payments/stripe/promptpay",
+            method = "POST",
+            jsonBody = payload.toString()
+        )
+        return try {
+            val obj = JSONObject(res.body)
+            if (res.code in 200..299 && obj.optBoolean("alreadyOwned", false)) {
+                return Result.success(
+                    PromptPayQrInfo(
+                        appId = appId,
+                        appName = "",
+                        amount = 0.0,
+                        promptPayId = "",
+                        promptPayName = "Shenall Store · Stripe",
+                        autoSlipVerify = true,
+                        qrDataUrl = "",
+                        paymentIntentId = "ALREADY_OWNED",
+                        provider = "stripe"
+                    )
+                )
+            }
+            val qr = obj.optString("qrDataUrl", "")
+            val piId = obj.optString("paymentIntentId", "")
+            if (res.code in 200..299 && qr.isNotBlank() && piId.isNotBlank()) {
+                Result.success(
+                    PromptPayQrInfo(
+                        appId = obj.optString("appId", appId),
+                        appName = obj.optString("appName", ""),
+                        amount = obj.optDouble("amount", 0.0),
+                        promptPayId = "",
+                        promptPayName = "Shenall Store · Stripe PromptPay",
+                        autoSlipVerify = true,
+                        qrDataUrl = qr,
+                        paymentIntentId = piId,
+                        provider = "stripe"
+                    )
+                )
+            } else {
+                val belowMin = obj.optBoolean("belowStripeMinimum", false)
+                val msg = obj.optString("error", "สร้าง QR PromptPay ผ่าน Stripe ไม่สำเร็จ")
+                if (belowMin) {
+                    Result.success(
+                        PromptPayQrInfo(
+                            appId = appId,
+                            appName = "",
+                            amount = 0.0,
+                            promptPayId = "",
+                            promptPayName = "",
+                            autoSlipVerify = false,
+                            qrDataUrl = "",
+                            paymentIntentId = "",
+                            provider = "promptpay_slip",
+                            belowStripeMinimum = true
+                        )
+                    )
+                } else {
+                    Result.failure(IllegalStateException(msg))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun fetchStripePaymentStatus(paymentIntentId: String): Result<StripePaymentStatus> {
+        val cleanId = paymentIntentId.trim()
+        if (cleanId.isBlank()) return Result.failure(IllegalArgumentException("Invalid paymentIntentId"))
+        val res = executeHttp("$activeBaseUrl/api/payments/stripe/status/${Uri.encode(cleanId)}")
+        return try {
+            val obj = JSONObject(res.body)
+            if (res.code in 200..299) {
+                Result.success(
+                    StripePaymentStatus(
+                        paymentIntentId = obj.optString("paymentIntentId", cleanId),
+                        status = obj.optString("status", "pending").trim().lowercase(),
+                        downloadUrl = obj.optString("downloadUrl", "")
+                    )
+                )
+            } else {
+                Result.failure(IllegalStateException(obj.optString("error", "ไม่สามารถตรวจสอบสถานะ Stripe ได้")))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 

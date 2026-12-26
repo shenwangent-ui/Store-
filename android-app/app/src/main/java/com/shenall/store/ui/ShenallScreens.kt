@@ -88,6 +88,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -2528,20 +2529,51 @@ private fun PromptPayCheckoutSheet(
     var sessionStatusText by remember(app.id) { mutableStateOf("") }
     var sessionUnlocked by remember(app.id) { mutableStateOf(false) }
     var sessionPendingNotified by remember(app.id) { mutableStateOf(false) }
+    var stripeStatusText by remember(app.id) { mutableStateOf("") }
+    var stripeChecking by remember(app.id) { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(app.id, isSignedIn, paymentConfig.promptPayId) {
+    LaunchedEffect(app.id, isSignedIn, paymentConfig.stripeConfigured, paymentConfig.promptPayId) {
         if (!isSignedIn) {
             isLoadingQr = false
             return@LaunchedEffect
         }
         isLoadingQr = true
         qrError = null
+        val email = userSession?.email.orEmpty()
+        val name = userSession?.name.orEmpty()
+
+        // Refresh payment config so switching to Stripe takes effect immediately
+        val liveCfg = withContext(Dispatchers.IO) { repository.fetchPaymentConfig() }
+        val useStripe = liveCfg.stripeConfigured || paymentConfig.stripeConfigured
+        if (useStripe && email.isNotBlank()) {
+            val stripeRes = withContext(Dispatchers.IO) {
+                repository.createStripePromptPay(app.id, email, name)
+            }
+            val sInfo = stripeRes.getOrNull()
+            if (sInfo != null && sInfo.paymentIntentId == "ALREADY_OWNED") {
+                sessionUnlocked = true
+                onSessionPaid("")
+                isLoadingQr = false
+                return@LaunchedEffect
+            }
+            if (sInfo != null && sInfo.provider == "stripe" && sInfo.qrDataUrl.isNotBlank()) {
+                qrInfo = sInfo
+                stripeStatusText = s.checkoutStripeWaiting
+                isLoadingQr = false
+                return@LaunchedEffect
+            }
+            if (sInfo == null || !sInfo.belowStripeMinimum || !liveCfg.promptPayConfigured) {
+                qrError = stripeRes.exceptionOrNull()?.message ?: s.checkoutGatewayWarning
+                isLoadingQr = false
+                return@LaunchedEffect
+            }
+            // Fall through to manual PromptPay when app price < ฿10 and manual PromptPay is set
+        }
+
         val result = withContext(Dispatchers.IO) { repository.fetchPromptPayQr(app.id) }
         result.onSuccess { info ->
             qrInfo = info
-            val email = userSession?.email.orEmpty()
-            val name = userSession?.name.orEmpty()
             if (email.isNotBlank()) {
                 val sessionRes = withContext(Dispatchers.IO) {
                     repository.createPaymentSession(app.id, email, name)
@@ -2555,6 +2587,30 @@ private fun PromptPayCheckoutSheet(
             qrError = err.message
         }
         isLoadingQr = false
+    }
+
+    // Live polling for Stripe PromptPay QR (instant auto-unlock, no slip needed)
+    LaunchedEffect(qrInfo?.paymentIntentId, qrInfo?.provider) {
+        val piId = qrInfo?.paymentIntentId.orEmpty()
+        if (qrInfo?.provider != "stripe" || piId.isBlank() || piId == "ALREADY_OWNED") return@LaunchedEffect
+        while (!sessionUnlocked) {
+            delay(2500L)
+            val statusRes = withContext(Dispatchers.IO) {
+                repository.fetchStripePaymentStatus(piId)
+            }
+            val info = statusRes.getOrNull() ?: continue
+            when (info.status) {
+                "paid" -> {
+                    sessionUnlocked = true
+                    onSessionPaid(info.downloadUrl)
+                    break
+                }
+                "canceled", "failed" -> {
+                    stripeStatusText = s.checkoutStripeExpired
+                    break
+                }
+            }
+        }
     }
 
     LaunchedEffect(paymentSession?.sessionId) {
@@ -2844,23 +2900,25 @@ private fun PromptPayCheckoutSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = currentQr.promptPayId,
-                                    fontSize = 13.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                TextButton(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(currentQr.promptPayId))
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            s.checkoutCopiedPromptPay,
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
+                                if (currentQr.provider != "stripe" && currentQr.promptPayId.isNotBlank()) {
+                                    Text(
+                                        text = currentQr.promptPayId,
+                                        fontSize = 13.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(currentQr.promptPayId))
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                s.checkoutCopiedPromptPay,
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    ) {
+                                        Text(s.checkoutCopyPromptPay, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
-                                ) {
-                                    Text(s.checkoutCopyPromptPay, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                                 TextButton(
                                     onClick = {
@@ -2928,109 +2986,180 @@ private fun PromptPayCheckoutSheet(
                     }
                 }
 
-                val currentSession = paymentSession
-                if (currentSession != null && uploadQrBitmap != null) {
+                val isStripeMode = qrInfo?.provider == "stripe" && qrInfo?.paymentIntentId?.isNotBlank() == true
+                if (isStripeMode) {
+                    val activePiId = qrInfo?.paymentIntentId.orEmpty()
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = s.checkoutCrossDeviceTitle,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                Text(
-                                    text = s.checkoutCrossDeviceDesc,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    TextButton(
-                                        onClick = {
-                                            clipboard.setText(AnnotatedString(currentSession.uploadUrl))
+                            Text(
+                                text = stripeStatusText.ifBlank { s.checkoutStripeWaiting },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = s.checkoutStripeDesc,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = {
+                                    if (stripeChecking || activePiId.isBlank()) return@Button
+                                    coroutineScope.launch {
+                                        stripeChecking = true
+                                        val res = withContext(Dispatchers.IO) {
+                                            repository.fetchStripePaymentStatus(activePiId)
+                                        }
+                                        val st = res.getOrNull()
+                                        if (st?.status == "paid") {
+                                            sessionUnlocked = true
+                                            onSessionPaid(st.downloadUrl)
+                                        } else if (st?.status == "canceled" || st?.status == "failed") {
+                                            stripeStatusText = s.checkoutStripeExpired
+                                        } else {
                                             android.widget.Toast.makeText(
                                                 context,
-                                                s.checkoutCopiedSlipLink,
+                                                s.checkoutStripeNotYet,
                                                 android.widget.Toast.LENGTH_SHORT
                                             ).show()
                                         }
-                                    ) {
-                                        Text(
-                                            text = s.checkoutCopySlipLink,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        stripeChecking = false
                                     }
-                                }
-                                if (sessionStatusText.isNotBlank()) {
-                                    Text(
-                                        text = sessionStatusText,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            Box(
+                                },
+                                enabled = !stripeChecking,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary
+                                ),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White)
-                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
-                                    .padding(6.dp)
+                                    .fillMaxWidth()
+                                    .height(46.dp)
                             ) {
-                                Image(
-                                    bitmap = uploadQrBitmap,
-                                    contentDescription = "Cross-device slip upload QR",
-                                    modifier = Modifier.size(78.dp),
-                                    contentScale = ContentScale.Fit
+                                Text(
+                                    text = s.checkoutStripeCheckNow,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
                     }
-                }
+                } else {
+                    val currentSession = paymentSession
+                    if (currentSession != null && uploadQrBitmap != null) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = s.checkoutCrossDeviceTitle,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = s.checkoutCrossDeviceDesc,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        TextButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(currentSession.uploadUrl))
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    s.checkoutCopiedSlipLink,
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        ) {
+                                            Text(
+                                                text = s.checkoutCopySlipLink,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    if (sessionStatusText.isNotBlank()) {
+                                        Text(
+                                            text = sessionStatusText,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                        .padding(6.dp)
+                                ) {
+                                    Image(
+                                        bitmap = uploadQrBitmap,
+                                        contentDescription = "Cross-device slip upload QR",
+                                        modifier = Modifier.size(78.dp),
+                                        contentScale = ContentScale.Fit
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                if (isSubmittingSlip) {
-                    Text(
-                        text = s.checkoutUploadingSlip,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                    if (isSubmittingSlip) {
+                        Text(
+                            text = s.checkoutUploadingSlip,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
 
-                Button(
-                    onClick = onPickSlip,
-                    enabled = qrBitmap != null && !isSubmittingSlip,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    Text(
-                        text = s.checkoutPayCta(app.formattedPrice(true)),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Button(
+                        onClick = onPickSlip,
+                        enabled = qrBitmap != null && !isSubmittingSlip,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Text(
+                            text = s.checkoutPayCta(app.formattedPrice(true)),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }

@@ -597,8 +597,8 @@
                 <div class="w-10 h-1 bg-slate-300 dark:bg-zinc-700 rounded-full mx-auto mb-4 sm:hidden"></div>
                 <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-900/[0.06] dark:border-white/[0.08]">
                     <div class="flex items-center gap-2">
-                        <span class="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-sky-600 text-white text-[11px] font-extrabold tracking-tight">PromptPay</span>
-                        <span class="text-sm font-extrabold text-slate-900 dark:text-white">สแกนจ่าย QR · Shenall Store</span>
+                        <span id="pp-header-badge" class="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-sky-600 text-white text-[11px] font-extrabold tracking-tight">PromptPay</span>
+                        <span id="pp-header-title" class="text-sm font-extrabold text-slate-900 dark:text-white">สแกนจ่าย QR · Shenall Store</span>
                     </div>
                     <button type="button" onclick="closePromptPayCheckout()" aria-label="ปิดหน้าต่างชำระเงิน" class="w-8 h-8 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-300 flex items-center justify-center cursor-pointer hover:bg-slate-200 dark:hover:bg-zinc-700">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M6 18L18 6M6 6l12 12"></path></svg>
@@ -632,17 +632,28 @@
                     </div>
                     <div class="text-xs font-bold text-slate-900 dark:text-white" id="pp-promptpay-name">Shenall Store</div>
                     <div class="flex items-center flex-wrap justify-center gap-x-3 gap-y-1 mt-1">
-                        <span class="text-xs font-mono text-slate-600 dark:text-zinc-300" id="pp-promptpay-id">-</span>
-                        <button type="button" onclick="copyPromptPayId()" class="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer">คัดลอกเลข</button>
+                        <span id="pp-promptpay-id-wrap" class="inline-flex items-center gap-2">
+                            <span class="text-xs font-mono text-slate-600 dark:text-zinc-300" id="pp-promptpay-id">-</span>
+                            <button type="button" onclick="copyPromptPayId()" class="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer">คัดลอกเลข</button>
+                        </span>
                         <button type="button" onclick="downloadPromptPayQr(false)" class="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">บันทึกรูป QR</button>
                     </div>
                     <div id="pp-qr-saved-note" class="hidden text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mt-1.5">ดาวน์โหลดรูป QR ลงเครื่องแล้ว เปิดแอปธนาคารเพื่อสแกนได้ทันที</div>
-                    <div class="text-[11px] text-slate-500 dark:text-zinc-400 mt-1">สแกนด้วยแอปธนาคารใดก็ได้ (ยอดเงินล็อกอัตโนมัติ)</div>
+                    <div id="pp-qr-hint" class="text-[11px] text-slate-500 dark:text-zinc-400 mt-1">สแกนด้วยแอปธนาคารใดก็ได้ (ยอดเงินล็อกอัตโนมัติ)</div>
                 </div>
 
                 <div class="rounded-2xl bg-slate-50 dark:bg-zinc-800/70 border border-slate-900/[0.06] dark:border-white/[0.08] px-4 py-2.5 flex items-center justify-between gap-3 mb-4">
                     <span class="text-xs text-slate-500 dark:text-zinc-400 shrink-0">บัญชีผู้ซื้อ</span>
                     <span id="pp-buyer-email" class="text-xs font-bold text-slate-900 dark:text-white truncate">-</span>
+                </div>
+
+                <div id="pp-stripe-status-box" class="hidden mb-4 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800/60 p-4 text-center space-y-2.5">
+                    <div class="text-xs font-extrabold text-indigo-900 dark:text-indigo-200" id="pp-stripe-status-text">กำลังรอการยืนยันยอดจาก Stripe...</div>
+                    <div class="text-[11px] text-indigo-800/80 dark:text-indigo-300/85 leading-relaxed">สแกนจ่ายด้วยแอปธนาคารจากเครื่องนี้หรืออีกเครื่องก็ได้ <strong>ไม่ต้องแนบสลิป</strong> เมื่อเงินเข้า ระบบจะปลดล็อกและเริ่มดาวน์โหลดให้อัตโนมัติ</div>
+                    <div class="flex items-center justify-center flex-wrap gap-2 pt-0.5">
+                        <button type="button" id="pp-stripe-check-btn" onclick="checkStripePaymentNow()" class="px-4 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs cursor-pointer transition-colors">เช็คสถานะการชำระเงิน</button>
+                        <a id="pp-stripe-hosted-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden px-4 h-9 inline-flex items-center rounded-xl bg-white dark:bg-zinc-900 border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 font-bold text-xs hover:bg-indigo-50 dark:hover:bg-zinc-800">เปิดหน้า Stripe</a>
+                    </div>
                 </div>
 
                 <div id="pp-cross-device-box" class="hidden mb-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/50 p-3.5">

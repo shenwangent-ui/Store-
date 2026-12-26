@@ -19,8 +19,17 @@ function isAdminUser(user) {
 document.addEventListener("DOMContentLoaded", async () => {
     const urlParams = new URLSearchParams(window.location.search);
     const requestedView = urlParams.get('view');
-    if (requestedView === 'profile' || requestedView === 'admin') {
-        window.requestedConsoleView = requestedView;
+    const stripeConnectResult = urlParams.get('stripe_connect');
+    if (requestedView === 'profile' || requestedView === 'admin' || stripeConnectResult) {
+        if (stripeConnectResult) {
+            window.requestedConsoleView = 'profile';
+            window.stripeConnectToast = stripeConnectResult === 'return'
+                ? 'กำลังอัปเดตสถานะการเชื่อมต่อบัญชี Stripe ของคุณ...'
+                : 'กรุณากดเชื่อมบัญชี Stripe ใหม่อีกครั้งเพื่อดำเนินการให้เสร็จ';
+            urlParams.delete('stripe_connect');
+        } else {
+            window.requestedConsoleView = requestedView;
+        }
         urlParams.delete('view');
         const nextSearch = urlParams.toString();
         window.history.replaceState({}, document.title, window.location.pathname + (nextSearch ? `?${nextSearch}` : ''));
@@ -445,11 +454,81 @@ window.openDevProfile = async function() {
     if (appsCountEl) appsCountEl.innerText = `แอปในค่ายที่เผยแพร่/รออนุมัติ: ${appsCount} รายการ`;
 
     loadDeveloperPayoutHistory(user.email);
+    loadDeveloperStripeStatus(user.email);
 
     document.querySelectorAll('[id^="console-state-"]').forEach(el => el.classList.add('hidden'));
     const profileSection = document.getElementById('console-state-profile');
     if (profileSection) profileSection.classList.remove('hidden');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.stripeConnectToast) {
+        const msg = window.stripeConnectToast;
+        window.stripeConnectToast = null;
+        showToast(msg);
+    }
+};
+
+async function loadDeveloperStripeStatus(email) {
+    const badge = document.getElementById('dev-stripe-status-badge');
+    const desc = document.getElementById('dev-stripe-status-desc');
+    const btn = document.getElementById('dev-stripe-connect-btn');
+    if (!badge || !desc || !btn || !email) return;
+    try {
+        const res = await fetch(`${API_BASE_URL}/api/developers/stripe/status?email=${encodeURIComponent(email)}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (!d.stripeConfigured) {
+            badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold';
+            badge.innerText = 'รอแอดมินเปิด Stripe';
+            desc.innerText = 'เมื่อแอดมินใส่ STRIPE_SECRET_KEY บนเซิร์ฟเวอร์แล้ว จะเชื่อมบัญชีรับเงินอัตโนมัติได้ทันที';
+            btn.disabled = true;
+            btn.className = 'px-3.5 py-2 bg-gray-300 text-gray-600 text-xs font-bold rounded-xl shrink-0 cursor-not-allowed';
+            return;
+        }
+        btn.disabled = false;
+        btn.className = 'px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shrink-0 cursor-pointer transition-colors';
+        if (d.status === 'active' || d.payoutsEnabled) {
+            badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold';
+            badge.innerText = 'เชื่อมต่อแล้ว';
+            desc.innerText = `พร้อมรับโอนรายได้อัตโนมัติผ่าน Stripe (${d.accountId || ''})`;
+            btn.innerText = 'อัปเดตข้อมูล Stripe';
+        } else if (d.connected) {
+            badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold';
+            badge.innerText = 'รอยืนยันข้อมูล';
+            desc.innerText = 'กรุณากดดำเนินการยืนยันตัวตนกับ Stripe ให้เสร็จเพื่อเปิดรับโอนอัตโนมัติ';
+            btn.innerText = 'ยืนยันต่อบน Stripe';
+        } else {
+            badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-bold';
+            badge.innerText = 'ยังไม่เชื่อมต่อ';
+            desc.innerText = 'เชื่อมบัญชี Stripe เพื่อรับโอนส่วนแบ่งรายได้ (85%) จากสโตร์อัตโนมัติ';
+            btn.innerText = 'เชื่อมบัญชี Stripe';
+        }
+    } catch {}
+}
+
+window.startDeveloperStripeConnect = async function() {
+    const userStr = localStorage.getItem('shenall_user');
+    const user = userStr ? JSON.parse(userStr) : null;
+    if (!user || !user.email) {
+        showToast('กรุณาเข้าสู่ระบบบัญชีผู้พัฒนาก่อน');
+        return;
+    }
+    const btn = document.getElementById('dev-stripe-connect-btn');
+    const orig = btn ? btn.innerText : '';
+    if (btn) { btn.disabled = true; btn.innerText = 'กำลังสร้างลิงก์...'; }
+    try {
+        const prof = window.currentDevProfile || {};
+        const res = await fetch(`${API_BASE_URL}/api/developers/stripe/connect`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: user.email, brandName: prof.brandName || user.name || '' }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.url) throw new Error(data.error || 'สร้างลิงก์เชื่อมบัญชี Stripe ไม่สำเร็จ');
+        window.location.href = data.url;
+    } catch (err) {
+        showToast('❌ ' + (err && err.message ? err.message : 'เชื่อม Stripe ไม่สำเร็จ'));
+        if (btn) { btn.disabled = false; btn.innerText = orig; }
+    }
 };
 
 window.toggleDevPayoutBankField = function() {
@@ -2420,14 +2499,49 @@ function renderAdminPromptPayPanel(payCfg, adminPurchases) {
             }).join('')}
         </div>`;
 
-    panel.innerHTML = `
+    const stripeReady = Boolean(payCfg && payCfg.stripeConfigured);
+    const stripeMode = (payCfg && payCfg.stripeMode) || '';
+    const stripeWebhookOk = Boolean(payCfg && payCfg.stripeWebhookConfigured);
+    const stripeProjectId = (payCfg && payCfg.stripeProjectId) || 'shenall-store';
+    const webhookUrl = `${window.location.origin}/api/webhooks/stripe`;
+
+    const stripeCardHtml = `
+        <div class="rounded-2xl border ${stripeReady ? 'bg-indigo-50/75 border-indigo-200' : 'bg-slate-50 border-slate-200'} p-5 shadow-sm mb-4">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div class="flex items-start gap-3">
+                    <div class="w-11 h-11 rounded-2xl ${stripeReady ? 'bg-indigo-600' : 'bg-slate-400'} text-white flex items-center justify-center text-xl shrink-0">⚡</div>
+                    <div class="min-w-0">
+                        <h3 class="text-sm font-bold text-gray-900 flex flex-wrap items-center gap-2">
+                            <span>ระบบชำระเงินอัตโนมัติ Stripe (PromptPay QR + โอนจ่ายค่าย)</span>
+                            <span class="text-[10px] px-2.5 py-0.5 rounded-full font-bold ${stripeReady ? 'bg-indigo-100 text-indigo-800' : 'bg-amber-100 text-amber-800'}">
+                                ${stripeReady ? (stripeMode === 'live' ? 'ใช้งานจริง (LIVE)' : 'โหมดทดสอบ (TEST)') : 'รอใส่ STRIPE_SECRET_KEY บน Render'}
+                            </span>
+                            <span class="text-[10px] px-2.5 py-0.5 rounded-full font-bold ${stripeWebhookOk ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-700'}">
+                                ${stripeWebhookOk ? 'Webhook พร้อม' : 'ยังไม่ได้ใส่ Webhook Secret'}
+                            </span>
+                        </h3>
+                        <p class="text-xs text-gray-600 mt-1">
+                            ปลดล็อกแอปอัตโนมัติทันทีที่โอนเงิน (ไม่ต้องแนบสลิป) และแยกโปรเจกต์ชัดเจนด้วย <strong class="font-mono">${escapeHtml(stripeProjectId)}</strong>
+                        </p>
+                        <div class="text-[11px] text-gray-500 mt-1.5 flex flex-wrap items-center gap-2">
+                            <span>Webhook URL: <code class="bg-white border border-gray-200 px-1.5 py-0.5 rounded font-mono text-gray-800">${escapeHtml(webhookUrl)}</code></span>
+                            <button type="button" data-copy-url="${escapeHtml(webhookUrl)}" onclick="copyTextWithToast(this.getAttribute('data-copy-url'), 'คัดลอก Webhook URL แล้ว')" class="text-indigo-700 font-bold hover:underline cursor-pointer">คัดลอก</button>
+                            <span class="text-gray-400">· Event: <code>payment_intent.succeeded</code></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    panel.innerHTML = `${stripeCardHtml}
         <div class="rounded-2xl border ${configured ? 'bg-emerald-50/60 border-emerald-200' : 'bg-amber-50 border-amber-200'} p-5 shadow-sm">
             <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b ${configured ? 'border-emerald-200/70' : 'border-amber-200/70'}">
                 <div class="flex items-start gap-3">
                     <div class="w-12 h-12 rounded-2xl ${configured ? 'bg-emerald-600' : 'bg-amber-500'} text-white flex items-center justify-center text-2xl shrink-0">💳</div>
                     <div>
                         <h3 class="text-base font-bold text-gray-900 flex flex-wrap items-center gap-2">
-                            <span>ระบบรับชำระเงิน PromptPay QR + แนบสลิป</span>
+                            <span>ระบบรับชำระเงิน PromptPay QR + แนบสลิป (สำรอง / ราคาต่ำกว่า ฿10)</span>
                             <span class="text-[10px] px-2.5 py-0.5 rounded-full font-bold ${configured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-200 text-amber-900'}">
                                 ${configured ? 'พร้อมรับเงินเข้าบัญชีร้านค้า' : 'กรุณากรอกเบอร์/เลข PromptPay ด้านขวา'}
                             </span>
@@ -3291,10 +3405,83 @@ window.openAdminPayoutModalByIndex = function(idx) {
     const slipInput = document.getElementById('adminPayoutSlipInput');
     if (slipInput) slipInput.value = '';
 
+    const sBadge = document.getElementById('adminPayoutStripeBadge');
+    const sDesc = document.getElementById('adminPayoutStripeDesc');
+    const sBtn = document.getElementById('adminPayoutStripeBtn');
+    const stripeActive = Boolean(devPayout.stripeAccountId && (devPayout.stripePayoutsEnabled || devPayout.stripeOnboardingStatus === 'active'));
+    if (sBadge && sDesc && sBtn) {
+        if (stripeActive) {
+            sBadge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold';
+            sBadge.innerText = 'พร้อมโอนอัตโนมัติ';
+            sDesc.innerText = `เชื่อมบัญชี ${devPayout.stripeAccountId} แล้ว สามารถกดโอนจ่ายออกผ่าน Stripe ได้ทันที`;
+            sBtn.classList.remove('hidden');
+            sBtn.disabled = false;
+        } else if (devPayout.stripeAccountId) {
+            sBadge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold';
+            sBadge.innerText = 'รอยืนยันตัวตน';
+            sDesc.innerText = `ผู้พัฒนาเริ่มเชื่อม ${devPayout.stripeAccountId} แล้วแต่ยังไม่เสร็จ — ใช้โอนเองด้านล่างได้ชั่วคราว`;
+            sBtn.classList.add('hidden');
+        } else {
+            sBadge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-gray-200 text-gray-700 font-bold';
+            sBadge.innerText = 'ยังไม่เชื่อมต่อ';
+            sDesc.innerText = 'ค่ายนี้ยังไม่ได้เชื่อม Stripe Connect — แนะนำให้ผู้พัฒนาเชื่อมในหน้าโปรไฟล์ หรือโอนเองด้านล่าง';
+            sBtn.classList.add('hidden');
+        }
+    }
+
     const modal = document.getElementById('adminPayoutModal');
     if (modal) {
         modal.classList.remove('hidden');
         modal.classList.add('flex');
+    }
+};
+
+window.copyTextWithToast = function(text, msg) {
+    if (!text) return;
+    navigator.clipboard?.writeText(text).then(() => showToast(msg || 'คัดลอกแล้ว')).catch(() => {});
+};
+
+window.submitAdminStripePayout = async function() {
+    const target = window.__pendingAdminPayoutTarget;
+    if (!target) return;
+    const amount = parseFloat(document.getElementById('adminPayoutAmount')?.value || '0');
+    if (!amount || amount < 1) {
+        showToast('กรุณาระบุจำนวนเงินอย่างน้อย ฿1.00');
+        return;
+    }
+    const note = (document.getElementById('adminPayoutNote')?.value || '').trim();
+    const ok = await showConfirmModal({
+        title: 'ยืนยันโอนเงินผ่าน Stripe Connect',
+        message: `ระบบจะโอนเงินจำนวน ฿${amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} จากบัญชี Stripe ของสโตร์ไปยังค่าย ${target.studioName} ทันที`,
+        confirmText: 'ยืนยันโอนทันที',
+        cancelText: 'ยกเลิก'
+    });
+    if (!ok) return;
+    const btn = document.getElementById('adminPayoutStripeBtn');
+    const orig = btn ? btn.innerText : '';
+    if (btn) { btn.disabled = true; btn.innerText = 'กำลังโอนผ่าน Stripe...'; }
+    try {
+        const adminUser = JSON.parse(localStorage.getItem('shenall_user') || '{}');
+        const res = await fetch(`${API_BASE_URL}/api/admin/payouts/stripe-transfer`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                developerEmail: target.developerEmail,
+                studioName: target.studioName,
+                amount,
+                note,
+                paidBy: adminUser.email || '',
+            }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'โอนจ่ายผ่าน Stripe ไม่สำเร็จ');
+        showToast(`✅ โอนเงิน ฿${amount.toLocaleString()} ผ่าน Stripe สำเร็จ! (${data.transferId || ''})`);
+        closeAdminPayoutModal();
+        loadAdminDashboard();
+    } catch (err) {
+        showToast('❌ ' + (err && err.message ? err.message : 'โอนจ่ายผ่าน Stripe ไม่สำเร็จ'));
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = orig; }
     }
 };
 

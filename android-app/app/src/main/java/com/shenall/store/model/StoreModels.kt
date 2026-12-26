@@ -93,6 +93,9 @@ data class PurchaseRecord(
 )
 
 data class PaymentConfig(
+    val paymentProvider: String = "promptpay_slip",
+    val stripeConfigured: Boolean = false,
+    val stripeMode: String = "",
     val promptPayConfigured: Boolean = false,
     val promptPayId: String = "",
     val promptPayName: String = "Shenall Store",
@@ -106,7 +109,16 @@ data class PromptPayQrInfo(
     val promptPayId: String,
     val promptPayName: String,
     val autoSlipVerify: Boolean,
-    val qrDataUrl: String
+    val qrDataUrl: String,
+    val paymentIntentId: String = "",
+    val provider: String = "promptpay_slip",
+    val belowStripeMinimum: Boolean = false
+)
+
+data class StripePaymentStatus(
+    val paymentIntentId: String,
+    val status: String,
+    val downloadUrl: String = ""
 )
 
 data class PaymentSessionInfo(

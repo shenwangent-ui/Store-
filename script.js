@@ -2590,6 +2590,10 @@ let promptPaySessionId = '';
 let promptPaySessionUploadUrl = '';
 let promptPaySessionPollTimer = null;
 let promptPaySessionUnlocked = false;
+let stripePaymentIntentId = '';
+let stripePollTimer = null;
+let stripePaymentUnlocked = false;
+let stripeCheckoutActive = false;
 
 async function ensurePaymentConfigLoaded() {
     if (window.shenallPaymentConfig) return window.shenallPaymentConfig;
@@ -2670,6 +2674,7 @@ async function openPromptPayCheckout(appObj) {
     if (!modalEl || !contentEl || !appObj) return;
 
     stopPromptPaySessionPolling();
+    stopStripePolling();
     promptPayCheckoutApp = appObj;
     promptPayCurrentId = '';
     promptPayCurrentQrDataUrl = '';
@@ -2677,6 +2682,9 @@ async function openPromptPayCheckout(appObj) {
     promptPaySessionId = '';
     promptPaySessionUploadUrl = '';
     promptPaySessionUnlocked = false;
+    stripePaymentIntentId = '';
+    stripePaymentUnlocked = false;
+    stripeCheckoutActive = false;
     resetPromptPaySlipPicker();
 
     const userStr = localStorage.getItem('shenall_user');
@@ -2694,6 +2702,8 @@ async function openPromptPayCheckout(appObj) {
             : fbEmoji;
     }
 
+    const headerBadge = document.getElementById('pp-header-badge');
+    const headerTitle = document.getElementById('pp-header-title');
     const titleEl = document.getElementById('pp-app-title');
     const devEl = document.getElementById('pp-app-dev');
     const priceEl = document.getElementById('pp-app-price');
@@ -2703,25 +2713,39 @@ async function openPromptPayCheckout(appObj) {
     const qrContainer = document.getElementById('pp-qr-container');
     const qrImg = document.getElementById('pp-qr-img');
     const qrSavedNote = document.getElementById('pp-qr-saved-note');
+    const qrHint = document.getElementById('pp-qr-hint');
     const ppNameEl = document.getElementById('pp-promptpay-name');
+    const ppIdWrap = document.getElementById('pp-promptpay-id-wrap');
     const ppIdEl = document.getElementById('pp-promptpay-id');
     const procEl = document.getElementById('pp-processing-status');
     const submitBtn = document.getElementById('pp-submit-btn');
+    const slipSection = document.getElementById('pp-slip-upload-section');
     const crossBox = document.getElementById('pp-cross-device-box');
     const uploadQrImg = document.getElementById('pp-upload-qr-img');
     const sessionStatusEl = document.getElementById('pp-session-live-status');
+    const stripeBox = document.getElementById('pp-stripe-status-box');
+    const stripeStatusText = document.getElementById('pp-stripe-status-text');
+    const stripeHostedLink = document.getElementById('pp-stripe-hosted-link');
 
     if (titleEl) titleEl.innerText = appObj.title || appObj.name || 'App';
     if (devEl) devEl.innerText = appObj.developer || 'Shenall Developer';
     if (priceEl) priceEl.innerText = formatBaht(appObj.price, true);
     if (emailEl) emailEl.innerText = buyerEmail || '-';
     if (procEl) procEl.classList.add('hidden');
-    if (warnEl) warnEl.classList.add('hidden');
+    if (warnEl) {
+        warnEl.classList.add('hidden');
+        warnEl.innerText = 'ร้านค้ายังไม่ได้ตั้งค่าระบบชำระเงิน กรุณาติดต่อแอดมิน';
+    }
     if (qrContainer) qrContainer.classList.add('hidden');
     if (qrSavedNote) qrSavedNote.classList.add('hidden');
     if (crossBox) crossBox.classList.add('hidden');
+    if (stripeBox) stripeBox.classList.add('hidden');
+    if (stripeHostedLink) stripeHostedLink.classList.add('hidden');
     if (uploadQrImg) uploadQrImg.removeAttribute('src');
     if (sessionStatusEl) sessionStatusEl.innerText = 'กำลังรอสลิปจากอีกเครื่อง...';
+    if (slipSection) slipSection.classList.remove('hidden');
+    if (submitBtn) submitBtn.classList.remove('hidden');
+    if (ppIdWrap) ppIdWrap.classList.remove('hidden');
 
     const isPending = isAppPendingVerification(appObj);
     if (pendingEl) pendingEl.classList.toggle('hidden', !isPending);
@@ -2733,12 +2757,97 @@ async function openPromptPayCheckout(appObj) {
         contentEl.classList.remove('translate-y-10');
     });
 
+    const targetId = appObj.id || appObj.package || appObj.title;
+    const canBuySignedIn = Boolean(buyerEmail && buyerEmail !== 'guest@shenall.store');
+
     try {
-        const targetId = appObj.id || appObj.package || appObj.title;
-        const canCreateSession = Boolean(buyerEmail && buyerEmail !== 'guest@shenall.store');
+        // Always refresh payment config so switching to Stripe takes effect immediately
+        window.shenallPaymentConfig = null;
+        const payCfg = await ensurePaymentConfigLoaded();
+
+        // Preferred: Stripe PromptPay QR (instant real-time auto-unlock, no slip needed)
+        if (payCfg && payCfg.stripeConfigured && canBuySignedIn) {
+            stripeCheckoutActive = true;
+            if (headerBadge) {
+                headerBadge.className = 'inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-indigo-600 text-white text-[11px] font-extrabold tracking-tight';
+                headerBadge.innerText = payCfg.stripeMode === 'test' ? 'Stripe TEST' : 'Stripe';
+            }
+            if (headerTitle) headerTitle.innerText = 'PromptPay QR · ปลดล็อกอัตโนมัติ';
+            if (slipSection) slipSection.classList.add('hidden');
+            if (submitBtn) submitBtn.classList.add('hidden');
+            if (pendingEl) pendingEl.classList.add('hidden');
+            if (ppIdWrap) ppIdWrap.classList.add('hidden');
+            if (stripeBox) stripeBox.classList.remove('hidden');
+            if (stripeStatusText) stripeStatusText.innerText = 'กำลังสร้างคิวอาร์โค้ดผ่าน Stripe...';
+
+            const sRes = await fetch(`${getStoreApiBase()}/api/payments/stripe/promptpay`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ appId: targetId, buyerEmail, buyerName }),
+            });
+            const sData = await sRes.json().catch(() => ({}));
+
+            if (sRes.ok && sData.alreadyOwned) {
+                closePromptPayCheckout();
+                showToast('บัญชีนี้ซื้อแอปนี้แล้ว กำลังเริ่มดาวน์โหลด...');
+                currentApp.isPurchased = true;
+                if (sData.downloadUrl) currentApp.apkUrl = sData.downloadUrl;
+                startDownloadFlow();
+                return;
+            }
+
+            if (sRes.ok && sData.paymentIntentId && sData.qrDataUrl) {
+                stripePaymentIntentId = sData.paymentIntentId;
+                promptPayCurrentQrDataUrl = sData.qrDataUrl;
+                const safeKey = String(appObj.package || appObj.id || appObj.name || 'app')
+                    .replace(/[^a-zA-Z0-9._-]/g, '_')
+                    .replace(/^_+|_+$/g, '') || 'shenall_app';
+                const priceTag = Number(sData.amount ?? appObj.price ?? 0).toFixed(2).replace(/\.00$/, '');
+                promptPayCurrentQrFileName = `Stripe_PromptPay_${safeKey}_${priceTag}THB.png`;
+
+                if (qrImg) qrImg.src = sData.qrDataUrl;
+                if (ppNameEl) ppNameEl.innerText = 'Shenall Store · Stripe PromptPay';
+                if (qrHint) qrHint.innerText = 'สแกนจ่ายจากเครื่องนี้หรืออีกเครื่องได้เลย ปลดล็อกอัตโนมัติไม่ต้องแนบสลิป';
+                if (qrContainer) qrContainer.classList.remove('hidden');
+                if (stripeStatusText) stripeStatusText.innerText = 'กำลังรอการยืนยันยอดจาก Stripe...';
+                if (stripeHostedLink && sData.hostedInstructionsUrl && /^https:\/\//i.test(sData.hostedInstructionsUrl)) {
+                    stripeHostedLink.href = sData.hostedInstructionsUrl;
+                    stripeHostedLink.classList.remove('hidden');
+                }
+                startStripePolling(stripePaymentIntentId);
+                downloadPromptPayQr(true);
+                return;
+            }
+
+            // If below Stripe ฿10 minimum and manual PromptPay is available, fall back smoothly
+            if (!sData.belowStripeMinimum || !payCfg.promptPayConfigured) {
+                if (stripeBox) stripeBox.classList.add('hidden');
+                if (warnEl) {
+                    warnEl.innerText = sData.error || 'สร้าง QR PromptPay ผ่าน Stripe ไม่สำเร็จ';
+                    warnEl.classList.remove('hidden');
+                }
+                return;
+            }
+            // Otherwise fall through to manual PromptPay slip mode
+            stripeCheckoutActive = false;
+            if (stripeBox) stripeBox.classList.add('hidden');
+            if (slipSection) slipSection.classList.remove('hidden');
+            if (submitBtn) submitBtn.classList.remove('hidden');
+            if (ppIdWrap) ppIdWrap.classList.remove('hidden');
+            if (pendingEl) pendingEl.classList.toggle('hidden', !isPending);
+        }
+
+        // Manual PromptPay QR + slip upload (with cross-device slip link)
+        if (headerBadge) {
+            headerBadge.className = 'inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-sky-600 text-white text-[11px] font-extrabold tracking-tight';
+            headerBadge.innerText = 'PromptPay';
+        }
+        if (headerTitle) headerTitle.innerText = 'สแกนจ่าย QR · Shenall Store';
+        if (qrHint) qrHint.innerText = 'สแกนด้วยแอปธนาคารใดก็ได้ (ยอดเงินล็อกอัตโนมัติ)';
+
         const qrPromise = fetch(`${getStoreApiBase()}/api/payments/promptpay-qr?appId=${encodeURIComponent(targetId)}`, { cache: 'no-store' })
             .then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) }));
-        const sessionPromise = canCreateSession
+        const sessionPromise = canBuySignedIn
             ? fetch(`${getStoreApiBase()}/api/payments/session`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -2780,6 +2889,51 @@ async function openPromptPayCheckout(appObj) {
         if (warnEl) warnEl.classList.remove('hidden');
         if (submitBtn) submitBtn.disabled = true;
     }
+}
+
+function stopStripePolling() {
+    if (stripePollTimer) {
+        clearInterval(stripePollTimer);
+        stripePollTimer = null;
+    }
+}
+
+async function pollStripeStatusOnce(piId, showManualToast = false) {
+    if (!piId || stripePaymentUnlocked || stripePaymentIntentId !== piId) return;
+    const statusEl = document.getElementById('pp-stripe-status-text');
+    try {
+        const res = await fetch(`${getStoreApiBase()}/api/payments/stripe/status/${encodeURIComponent(piId)}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const d = await res.json().catch(() => ({}));
+        if (d.status === 'paid') {
+            stripePaymentUnlocked = true;
+            stopStripePolling();
+            await refreshUserPurchasesAndCatalog();
+            closePromptPayCheckout();
+            showToast('ชำระเงินผ่าน Stripe สำเร็จ! กำลังเริ่มดาวน์โหลด...');
+            currentApp.isPurchased = true;
+            if (d.downloadUrl) currentApp.apkUrl = d.downloadUrl;
+            startDownloadFlow();
+        } else if (d.status === 'canceled' || d.status === 'failed') {
+            stopStripePolling();
+            if (statusEl) statusEl.innerText = 'คิวอาร์โค้ดนี้หมดอายุหรือถูกยกเลิก กรุณาปิดแล้วเปิดใหม่';
+        } else if (showManualToast) {
+            showToast('ยังไม่พบยอดโอนจาก Stripe กรุณารอสักครู่แล้วลองใหม่');
+        }
+    } catch {}
+}
+
+function startStripePolling(piId) {
+    stopStripePolling();
+    if (!piId) return;
+    stripePollTimer = setInterval(() => {
+        pollStripeStatusOnce(piId, false);
+    }, 2500);
+}
+
+function checkStripePaymentNow() {
+    if (!stripePaymentIntentId) return;
+    pollStripeStatusOnce(stripePaymentIntentId, true);
 }
 
 function stopPromptPaySessionPolling() {
@@ -2880,7 +3034,10 @@ function downloadPromptPayQr(isAuto = false) {
 
 function closePromptPayCheckout() {
     stopPromptPaySessionPolling();
+    stopStripePolling();
     promptPaySessionId = '';
+    stripePaymentIntentId = '';
+    stripeCheckoutActive = false;
     const modalEl = document.getElementById('promptPayCheckoutModal');
     const contentEl = document.getElementById('promptPayCheckoutContent');
     if (!modalEl || !contentEl) return;

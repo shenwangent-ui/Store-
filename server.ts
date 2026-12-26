@@ -102,6 +102,11 @@ interface DeveloperProfile {
   payoutBankName?: string;
   payoutAccountNumber?: string;
   payoutAccountName?: string;
+  stripeAccountId?: string;
+  stripePayoutsEnabled?: boolean;
+  stripeChargesEnabled?: boolean;
+  stripeDetailsSubmitted?: boolean;
+  stripeOnboardingStatus?: 'not_connected' | 'pending' | 'active';
 }
 
 interface PayoutRecord {
@@ -109,10 +114,12 @@ interface PayoutRecord {
   developerEmail: string;
   studioName: string;
   amount: number;
-  payoutMethod: 'promptpay' | 'bank';
+  payoutMethod: 'promptpay' | 'bank' | 'stripe';
   payoutBankName: string;
   payoutAccountNumber: string;
   payoutAccountName: string;
+  stripeTransferId?: string;
+  stripeAccountId?: string;
   status: 'paid';
   slipUrl?: string;
   note?: string;
@@ -1607,6 +1614,133 @@ async function startServer() {
     res.status(404).send('File not found');
   });
 
+  // --- Stripe Config & Helpers (Server-side only, zero external SDK required) ---
+  const STRIPE_SECRET_KEY = cleanEnvVal(process.env.STRIPE_SECRET_KEY);
+  const STRIPE_PUBLISHABLE_KEY = cleanEnvVal(process.env.STRIPE_PUBLISHABLE_KEY);
+  const STRIPE_WEBHOOK_SECRET = cleanEnvVal(process.env.STRIPE_WEBHOOK_SECRET);
+  const STRIPE_PROJECT_ID = cleanEnvVal(process.env.STRIPE_PROJECT_ID) || 'shenall-store';
+  const isStripeConfigured = Boolean(STRIPE_SECRET_KEY && /^(sk|rk)_(test|live)_/.test(STRIPE_SECRET_KEY));
+  const stripeMode: 'live' | 'test' | '' = !isStripeConfigured
+    ? ''
+    : (STRIPE_SECRET_KEY.includes('_live_') ? 'live' : 'test');
+
+  const encodeStripeForm = (data: Record<string, string | number | boolean | undefined | null>): URLSearchParams => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(data)) {
+      if (v === undefined || v === null || v === '') continue;
+      params.append(k, String(v));
+    }
+    return params;
+  };
+
+  const stripeApiRequest = async <T = Record<string, unknown>>(
+    endpoint: string,
+    options?: {
+      method?: 'GET' | 'POST';
+      form?: Record<string, string | number | boolean | undefined | null>;
+      idempotencyKey?: string;
+    }
+  ): Promise<T> => {
+    if (!isStripeConfigured) {
+      throw new Error('ยังไม่ได้ตั้งค่า STRIPE_SECRET_KEY บนเซิร์ฟเวอร์');
+    }
+    const method = options?.method || 'GET';
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${STRIPE_SECRET_KEY}`,
+    };
+    if (options?.idempotencyKey) {
+      headers['Idempotency-Key'] = options.idempotencyKey;
+    }
+    let body: string | undefined;
+    if (method === 'POST' && options?.form) {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      body = encodeStripeForm(options.form).toString();
+    }
+    const res = await fetch(`https://api.stripe.com/v1${endpoint}`, {
+      method,
+      headers,
+      body,
+    });
+    const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
+    if (!res.ok) {
+      const msg = json?.error?.message || `Stripe API error (${res.status})`;
+      throw new Error(msg);
+    }
+    return json;
+  };
+
+  const verifyStripeWebhookSignature = (rawBody: Buffer, sigHeader: string, secret: string): boolean => {
+    if (!rawBody || !sigHeader || !secret) return false;
+    const parts = sigHeader.split(',').map((p) => p.trim());
+    let timestamp = '';
+    const v1Sigs: string[] = [];
+    for (const part of parts) {
+      const eqIdx = part.indexOf('=');
+      if (eqIdx === -1) continue;
+      const k = part.slice(0, eqIdx).trim();
+      const v = part.slice(eqIdx + 1).trim();
+      if (k === 't') timestamp = v;
+      if (k === 'v1' && v) v1Sigs.push(v);
+    }
+    if (!timestamp || v1Sigs.length === 0) return false;
+    const tsNum = Number(timestamp);
+    if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {
+      return false;
+    }
+    const signedPayload = `${timestamp}.${rawBody.toString('utf8')}`;
+    const expectedHex = crypto.createHmac('sha256', secret).update(signedPayload, 'utf8').digest('hex');
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    for (const sig of v1Sigs) {
+      if (!/^[a-fA-F0-9]+$/.test(sig)) continue;
+      const sigBuf = Buffer.from(sig, 'hex');
+      if (sigBuf.length === expectedBuf.length && crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Stripe Webhook MUST be registered before express.json() so raw body signature verification succeeds
+  app.post(
+    '/api/webhooks/stripe',
+    express.raw({ type: 'application/json', limit: '2mb' }),
+    async (req: Request, res: Response) => {
+      try {
+        if (!STRIPE_WEBHOOK_SECRET) {
+          res.status(503).json({ error: 'STRIPE_WEBHOOK_SECRET is not configured' });
+          return;
+        }
+        const sigHeader = String(req.headers['stripe-signature'] || '');
+        const rawBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+        if (!verifyStripeWebhookSignature(rawBuf, sigHeader, STRIPE_WEBHOOK_SECRET)) {
+          res.status(400).json({ error: 'Invalid Stripe webhook signature' });
+          return;
+        }
+        const event = JSON.parse(rawBuf.toString('utf8')) as {
+          id?: string;
+          type?: string;
+          data?: { object?: Record<string, unknown> };
+        };
+        const obj = event?.data?.object || {};
+        const metadata = (obj.metadata && typeof obj.metadata === 'object' ? obj.metadata : {}) as Record<string, string>;
+
+        // Project isolation: ignore events from other projects sharing the same Stripe account
+        if (metadata.project !== STRIPE_PROJECT_ID) {
+          res.json({ received: true, ignored: true, reason: 'different_project' });
+          return;
+        }
+
+        if (event.type === 'payment_intent.succeeded') {
+          await finalizeStripePurchaseFromIntent(obj);
+        }
+        res.json({ received: true });
+      } catch (err) {
+        console.error('POST /api/webhooks/stripe error:', err);
+        res.status(500).json({ error: 'Webhook processing failed' });
+      }
+    }
+  );
+
   app.use(express.json({ limit: '50mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -1853,9 +1987,124 @@ async function startServer() {
     res.status(503).json({ error: 'ไม่สามารถเชื่อมต่อข้อมูลสโตร์ได้ กรุณาลองใหม่อีกครั้ง' });
   });
 
+  const finalizeStripePurchaseFromIntent = async (
+    piObj: Record<string, unknown>
+  ): Promise<{ purchase: PurchaseRecord | null; downloadUrl: string; appId: string }> => {
+    const piId = String(piObj.id || '').trim();
+    const status = String(piObj.status || '').trim().toLowerCase();
+    const currency = String(piObj.currency || '').trim().toLowerCase();
+    const amountReceived = Number(piObj.amount_received ?? piObj.amount ?? 0);
+    const metadata = (piObj.metadata && typeof piObj.metadata === 'object' ? piObj.metadata : {}) as Record<string, string>;
+
+    if (!piId || status !== 'succeeded' || currency !== 'thb') {
+      return { purchase: null, downloadUrl: '', appId: String(metadata.appId || '') };
+    }
+    if (metadata.project !== STRIPE_PROJECT_ID) {
+      return { purchase: null, downloadUrl: '', appId: '' };
+    }
+
+    const appId = String(metadata.appId || '').trim();
+    const buyerEmail = String(metadata.buyerEmail || '').trim().toLowerCase();
+    const buyerName = String(metadata.buyerName || '').trim() || 'Shenall User';
+    if (!appId || !buyerEmail || buyerEmail === 'guest@shenall.store') {
+      return { purchase: null, downloadUrl: '', appId };
+    }
+
+    const allApps = await getAllAppsList();
+    const target = allApps.find(
+      (a) => a.id === appId || (metadata.packageName && a.package === metadata.packageName)
+    );
+    const repaired = target
+      ? (repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp)
+      : null;
+    const expectedPrice = Number(repaired?.price ?? metadata.expectedAmountBaht ?? 0);
+    const expectedSatang = Math.round(expectedPrice * 100);
+    if (expectedSatang > 0 && amountReceived + 1 < expectedSatang) {
+      console.warn(`Stripe PI ${piId} underpaid: received ${amountReceived}, expected ${expectedSatang}`);
+      return { purchase: null, downloadUrl: '', appId };
+    }
+
+    // Idempotency: return existing purchase if already finalized by webhook or polling
+    if (db) {
+      const existingSnap = await db.collection('purchases').where('transactionId', '==', piId).limit(1).get();
+      if (!existingSnap.empty) {
+        const doc = existingSnap.docs[0];
+        return {
+          purchase: { id: doc.id, ...(doc.data() as Omit<PurchaseRecord, 'id'>) },
+          downloadUrl: repaired?.apkUrl || '',
+          appId: repaired?.id || appId,
+        };
+      }
+    } else {
+      const existingMem = purchasesStore.find((p) => p.transactionId === piId);
+      if (existingMem) {
+        return {
+          purchase: existingMem,
+          downloadUrl: repaired?.apkUrl || '',
+          appId: repaired?.id || appId,
+        };
+      }
+    }
+
+    const paidBaht = Math.round((amountReceived || expectedSatang) ) / 100;
+    const purchasePayload: Omit<PurchaseRecord, 'id'> = {
+      appId: repaired?.id || appId,
+      appName: repaired?.name || String(metadata.appName || 'Shenall App'),
+      packageName: repaired?.package || String(metadata.packageName || ''),
+      developer: repaired?.developer || String(metadata.developer || 'Shenall Developer'),
+      iconUrl: repaired?.iconUrl || '',
+      buyerEmail,
+      buyerName,
+      amount: paidBaht,
+      currency: 'THB',
+      paymentMethod: 'Stripe PromptPay QR',
+      transactionId: piId,
+      transRef: piId,
+      slipUrl: '',
+      status: 'paid',
+      verifiedBy: `Stripe (${STRIPE_PROJECT_ID})`,
+      purchasedAt: new Date().toISOString(),
+    };
+
+    let savedPurchase: PurchaseRecord;
+    if (db) {
+      const docRef = await db.collection('purchases').add({
+        ...purchasePayload,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      savedPurchase = { id: docRef.id, ...purchasePayload };
+      if (repaired?.id) {
+        await db.collection('apps').doc(repaired.id).update({
+          grossRevenue: FieldValue.increment(paidBaht),
+        }).catch(() => {});
+      }
+    } else {
+      savedPurchase = { id: `pur-${Date.now()}`, ...purchasePayload };
+      purchasesStore.unshift(savedPurchase);
+      if (repaired?.id) {
+        const appIdx = appsStore.findIndex((a) => a.id === repaired.id);
+        if (appIdx !== -1) {
+          appsStore[appIdx].grossRevenue = Number(appsStore[appIdx].grossRevenue || 0) + paidBaht;
+        }
+      }
+    }
+
+    return {
+      purchase: savedPurchase,
+      downloadUrl: repaired?.apkUrl || '',
+      appId: repaired?.id || appId,
+    };
+  };
+
   app.get('/api/payments/config', (_req: Request, res: Response) => {
     const cfg = getEffectivePromptPaySettings();
     res.json({
+      paymentProvider: isStripeConfigured ? 'stripe' : 'promptpay_slip',
+      stripeConfigured: isStripeConfigured,
+      stripeMode,
+      stripeWebhookConfigured: Boolean(STRIPE_WEBHOOK_SECRET),
+      stripeProjectId: STRIPE_PROJECT_ID,
+      stripePublishableKey: isStripeConfigured ? STRIPE_PUBLISHABLE_KEY : '',
       promptPayConfigured: Boolean(cfg.promptPayId),
       promptPayId: cfg.promptPayId,
       promptPayName: cfg.promptPayName,
@@ -1863,6 +2112,233 @@ async function startServer() {
       currency: 'THB',
       countryCode: 'TH',
     });
+  });
+
+  app.post('/api/payments/stripe/promptpay', async (req: Request, res: Response) => {
+    try {
+      if (!isStripeConfigured) {
+        res.status(503).json({
+          error: 'ยังไม่ได้ตั้งค่า STRIPE_SECRET_KEY บนเซิร์ฟเวอร์',
+          setupRequired: true,
+        });
+        return;
+      }
+      const body = (req.body || {}) as {
+        appId?: string;
+        buyerEmail?: string;
+        buyerName?: string;
+      };
+      const appIdOrPkg = String(body.appId || '').trim();
+      const buyerEmail = String(body.buyerEmail || '').trim().toLowerCase();
+      const buyerName = String(body.buyerName || '').trim() || 'Shenall User';
+
+      if (!appIdOrPkg) {
+        res.status(400).json({ error: 'ไม่พบรหัสแอปพลิเคชัน' });
+        return;
+      }
+      if (!buyerEmail || buyerEmail === 'guest@shenall.store') {
+        res.status(401).json({ error: 'กรุณาเข้าสู่ระบบด้วย VeloID ก่อนชำระเงิน' });
+        return;
+      }
+
+      const allApps = await getAllAppsList();
+      const target = allApps.find(
+        (a) => a.id === appIdOrPkg || a.package === appIdOrPkg || a.name === appIdOrPkg
+      );
+      if (!target) {
+        res.status(404).json({ error: 'ไม่พบแอปพลิเคชันในระบบ' });
+        return;
+      }
+      const repaired = repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp;
+      const price = Number(repaired.price || 0);
+      if (!isPaidStoreApp(repaired as unknown as Record<string, unknown>)) {
+        res.json({ success: true, freeApp: true, status: 'paid', downloadUrl: repaired.apkUrl || '' });
+        return;
+      }
+
+      // Check if user already owns this app
+      const existingPurchases = await getUserPurchasesList(buyerEmail);
+      const alreadyPaid = existingPurchases.find(
+        (p) => p.status === 'paid' && (p.appId === repaired.id || (repaired.package && p.packageName === repaired.package))
+      );
+      if (alreadyPaid) {
+        res.json({
+          success: true,
+          alreadyOwned: true,
+          status: 'paid',
+          downloadUrl: repaired.apkUrl || '',
+        });
+        return;
+      }
+
+      const amountSatang = Math.round(price * 100);
+      if (amountSatang < 1000) {
+        res.status(400).json({
+          error: `Stripe PromptPay รองรับยอดขั้นต่ำ ฿10.00 (ราคาแอปนี้คือ ฿${price.toFixed(2)}) กรุณาปรับราคาแอปหรือใช้ PromptPay แนบสลิปชั่วคราว`,
+          belowStripeMinimum: true,
+        });
+        return;
+      }
+
+      const pi = await stripeApiRequest<{
+        id: string;
+        status: string;
+        amount: number;
+        currency: string;
+        next_action?: {
+          promptpay_display_qr_code?: {
+            data?: string;
+            image_url_png?: string;
+            image_url_svg?: string;
+            hosted_instructions_url?: string;
+            expires_at?: number;
+          };
+        };
+      }>('/payment_intents', {
+        method: 'POST',
+        form: {
+          amount: amountSatang,
+          currency: 'thb',
+          'payment_method_types[0]': 'promptpay',
+          confirm: 'true',
+          'payment_method_data[type]': 'promptpay',
+          'payment_method_data[billing_details][email]': buyerEmail,
+          'payment_method_data[billing_details][name]': buyerName,
+          description: `[${STRIPE_PROJECT_ID}] ${repaired.name}`,
+          'metadata[project]': STRIPE_PROJECT_ID,
+          'metadata[appId]': repaired.id,
+          'metadata[appName]': repaired.name.slice(0, 100),
+          'metadata[packageName]': (repaired.package || '').slice(0, 120),
+          'metadata[developer]': (repaired.developer || 'Shenall Developer').slice(0, 100),
+          'metadata[developerEmail]': (repaired.developerEmail || '').trim().toLowerCase(),
+          'metadata[buyerEmail]': buyerEmail,
+          'metadata[buyerName]': buyerName.slice(0, 100),
+          'metadata[expectedAmountBaht]': price.toFixed(2),
+        },
+      });
+
+      const qrInfo = pi.next_action?.promptpay_display_qr_code;
+      const qrPayload = qrInfo?.data || '';
+      if (!qrPayload && !qrInfo?.image_url_png) {
+        res.status(502).json({
+          error: 'Stripe ยังไม่ได้เปิดใช้งานช่องทาง PromptPay ในบัญชีของคุณ (กรุณาเปิด PromptPay ในหน้า Settings > Payment methods ของ Stripe)',
+        });
+        return;
+      }
+
+      const qrDataUrl = qrPayload
+        ? await QRCode.toDataURL(qrPayload, {
+            width: 520,
+            margin: 2,
+            color: { dark: '#0f172a', light: '#ffffff' },
+          })
+        : (qrInfo?.image_url_png || '');
+
+      const expiresAt = qrInfo?.expires_at
+        ? new Date(qrInfo.expires_at * 1000).toISOString()
+        : new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+      res.status(201).json({
+        success: true,
+        provider: 'stripe',
+        stripeMode,
+        paymentIntentId: pi.id,
+        status: pi.status,
+        appId: repaired.id,
+        appName: repaired.name,
+        amount: price,
+        currency: 'THB',
+        qrDataUrl,
+        hostedInstructionsUrl: qrInfo?.hosted_instructions_url || '',
+        expiresAt,
+      });
+    } catch (err) {
+      console.error('POST /api/payments/stripe/promptpay error:', err);
+      res.status(500).json({
+        error: (err as Error).message || 'สร้าง QR PromptPay ผ่าน Stripe ไม่สำเร็จ',
+      });
+    }
+  });
+
+  app.get('/api/payments/stripe/status/:paymentIntentId', async (req: Request, res: Response) => {
+    try {
+      const piId = String(req.params.paymentIntentId || '').trim();
+      if (!piId || !/^pi_[a-zA-Z0-9_]+$/.test(piId)) {
+        res.status(400).json({ error: 'Invalid PaymentIntent ID' });
+        return;
+      }
+      if (!isStripeConfigured) {
+        res.status(503).json({ error: 'Stripe is not configured' });
+        return;
+      }
+
+      // Fast path: check if already finalized by webhook
+      if (db) {
+        const snap = await db.collection('purchases').where('transactionId', '==', piId).limit(1).get();
+        if (!snap.empty) {
+          const p = snap.docs[0].data() as Omit<PurchaseRecord, 'id'>;
+          const allApps = await getAllAppsList();
+          const target = allApps.find((a) => a.id === p.appId || (p.packageName && a.package === p.packageName));
+          const repaired = target
+            ? (repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp)
+            : null;
+          res.json({
+            paymentIntentId: piId,
+            status: 'paid',
+            appId: p.appId,
+            downloadUrl: repaired?.apkUrl || '',
+          });
+          return;
+        }
+      } else {
+        const memMatch = purchasesStore.find((p) => p.transactionId === piId && p.status === 'paid');
+        if (memMatch) {
+          const allApps = await getAllAppsList();
+          const target = allApps.find((a) => a.id === memMatch.appId || (memMatch.packageName && a.package === memMatch.packageName));
+          const repaired = target
+            ? (repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp)
+            : null;
+          res.json({
+            paymentIntentId: piId,
+            status: 'paid',
+            appId: memMatch.appId,
+            downloadUrl: repaired?.apkUrl || '',
+          });
+          return;
+        }
+      }
+
+      // Retrieve live status from Stripe API and verify project ownership
+      const pi = await stripeApiRequest<Record<string, unknown>>(`/payment_intents/${encodeURIComponent(piId)}`);
+      const metadata = (pi.metadata && typeof pi.metadata === 'object' ? pi.metadata : {}) as Record<string, string>;
+      if (metadata.project !== STRIPE_PROJECT_ID) {
+        res.status(404).json({ error: 'Payment not found for this store project' });
+        return;
+      }
+
+      const rawStatus = String(pi.status || '').toLowerCase();
+      if (rawStatus === 'succeeded') {
+        const finalized = await finalizeStripePurchaseFromIntent(pi);
+        res.json({
+          paymentIntentId: piId,
+          status: finalized.purchase ? 'paid' : 'processing',
+          appId: finalized.appId,
+          downloadUrl: finalized.purchase ? finalized.downloadUrl : '',
+        });
+        return;
+      }
+
+      res.json({
+        paymentIntentId: piId,
+        status: rawStatus === 'canceled' ? 'canceled' : (rawStatus === 'requires_payment_method' ? 'failed' : 'pending'),
+        stripeStatus: rawStatus,
+        appId: String(metadata.appId || ''),
+        downloadUrl: '',
+      });
+    } catch (err) {
+      console.error('GET /api/payments/stripe/status error:', err);
+      res.status(500).json({ error: (err as Error).message || 'ตรวจสอบสถานะ Stripe ไม่สำเร็จ' });
+    }
   });
 
   app.post('/api/admin/payment-settings', async (req: Request, res: Response) => {
@@ -3235,6 +3711,11 @@ async function startServer() {
               payoutBankName: d.payoutBankName || '',
               payoutAccountNumber: d.payoutAccountNumber || '',
               payoutAccountName: d.payoutAccountName || '',
+              stripeAccountId: d.stripeAccountId || '',
+              stripePayoutsEnabled: Boolean(d.stripePayoutsEnabled),
+              stripeChargesEnabled: Boolean(d.stripeChargesEnabled),
+              stripeDetailsSubmitted: Boolean(d.stripeDetailsSubmitted),
+              stripeOnboardingStatus: d.stripeOnboardingStatus || (d.stripePayoutsEnabled ? 'active' : (d.stripeAccountId ? 'pending' : 'not_connected')),
             };
           }
         });
@@ -3255,9 +3736,274 @@ async function startServer() {
         payoutBankName: d.payoutBankName || '',
         payoutAccountNumber: d.payoutAccountNumber || '',
         payoutAccountName: d.payoutAccountName || '',
+        stripeAccountId: d.stripeAccountId || '',
+        stripePayoutsEnabled: Boolean(d.stripePayoutsEnabled),
+        stripeChargesEnabled: Boolean(d.stripeChargesEnabled),
+        stripeDetailsSubmitted: Boolean(d.stripeDetailsSubmitted),
+        stripeOnboardingStatus: d.stripeOnboardingStatus || (d.stripePayoutsEnabled ? 'active' : (d.stripeAccountId ? 'pending' : 'not_connected')),
       };
     }
     res.json({ accounts });
+  });
+
+  // --- Stripe Connect Express Onboarding & Developer Payout Transfers ---
+  app.post('/api/developers/stripe/connect', async (req: Request, res: Response) => {
+    try {
+      if (!isStripeConfigured) {
+        res.status(503).json({ error: 'ระบบยังไม่ได้ตั้งค่า STRIPE_SECRET_KEY บนเซิร์ฟเวอร์' });
+        return;
+      }
+      const body = (req.body || {}) as { email?: string; brandName?: string };
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!email || email === 'guest@shenall.store') {
+        res.status(400).json({ error: 'กรุณาเข้าสู่ระบบบัญชีผู้พัฒนาก่อนเชื่อม Stripe' });
+        return;
+      }
+
+      let existing: DeveloperProfile | undefined;
+      if (db) {
+        const snap = await db.collection('developers').doc(email).get();
+        if (snap.exists) existing = snap.data() as DeveloperProfile;
+      } else {
+        existing = developersStore.get(email);
+      }
+
+      let stripeAccountId = String(existing?.stripeAccountId || '').trim();
+      if (!stripeAccountId) {
+        const acct = await stripeApiRequest<{ id: string }>('/accounts', {
+          method: 'POST',
+          form: {
+            type: 'express',
+            country: 'TH',
+            email,
+            'capabilities[transfers][requested]': 'true',
+            'metadata[project]': STRIPE_PROJECT_ID,
+            'metadata[developerEmail]': email,
+            'metadata[studioName]': (existing?.brandName || body.brandName || email).slice(0, 100),
+          },
+        });
+        stripeAccountId = acct.id;
+      }
+
+      const origin = getPublicRequestOrigin(req);
+      const returnUrl = `${origin}/console.html?stripe_connect=return`;
+      const refreshUrl = `${origin}/console.html?stripe_connect=refresh`;
+
+      const link = await stripeApiRequest<{ url: string }>('/account_links', {
+        method: 'POST',
+        form: {
+          account: stripeAccountId,
+          refresh_url: refreshUrl,
+          return_url: returnUrl,
+          type: 'account_onboarding',
+        },
+      });
+
+      const stripePatch: Partial<DeveloperProfile> = {
+        email,
+        stripeAccountId,
+        stripeOnboardingStatus: existing?.stripePayoutsEnabled ? 'active' : 'pending',
+      };
+      if (db) {
+        await db.collection('developers').doc(email).set(
+          { ...stripePatch, lastUpdated: FieldValue.serverTimestamp() },
+          { merge: true }
+        );
+      } else {
+        developersStore.set(email, {
+          email,
+          brandName: existing?.brandName || body.brandName || email,
+          accountType: existing?.accountType || 'บุคคลทั่วไป',
+          ...(existing || {}),
+          ...stripePatch,
+        });
+      }
+
+      res.json({
+        success: true,
+        accountId: stripeAccountId,
+        url: link.url,
+      });
+    } catch (err) {
+      console.error('POST /api/developers/stripe/connect error:', err);
+      res.status(500).json({ error: (err as Error).message || 'สร้างลิงก์เชื่อมบัญชี Stripe ไม่สำเร็จ' });
+    }
+  });
+
+  app.get('/api/developers/stripe/status', async (req: Request, res: Response) => {
+    try {
+      const email = String(req.query.email || '').trim().toLowerCase();
+      if (!email) {
+        res.status(400).json({ error: 'Email is required' });
+        return;
+      }
+      let existing: DeveloperProfile | undefined;
+      if (db) {
+        const snap = await db.collection('developers').doc(email).get();
+        if (snap.exists) existing = snap.data() as DeveloperProfile;
+      } else {
+        existing = developersStore.get(email);
+      }
+
+      const stripeAccountId = String(existing?.stripeAccountId || '').trim();
+      if (!stripeAccountId || !isStripeConfigured) {
+        res.json({
+          stripeConfigured: isStripeConfigured,
+          connected: Boolean(stripeAccountId),
+          accountId: stripeAccountId,
+          payoutsEnabled: Boolean(existing?.stripePayoutsEnabled),
+          chargesEnabled: Boolean(existing?.stripeChargesEnabled),
+          detailsSubmitted: Boolean(existing?.stripeDetailsSubmitted),
+          status: existing?.stripeOnboardingStatus || (stripeAccountId ? 'pending' : 'not_connected'),
+        });
+        return;
+      }
+
+      const acct = await stripeApiRequest<{
+        id: string;
+        payouts_enabled?: boolean;
+        charges_enabled?: boolean;
+        details_submitted?: boolean;
+        capabilities?: { transfers?: string };
+      }>(`/accounts/${encodeURIComponent(stripeAccountId)}`);
+
+      const transfersReady = Boolean(acct.payouts_enabled || acct.capabilities?.transfers === 'active');
+      const status: DeveloperProfile['stripeOnboardingStatus'] = transfersReady ? 'active' : 'pending';
+      const patch = {
+        stripeAccountId: acct.id,
+        stripePayoutsEnabled: transfersReady,
+        stripeChargesEnabled: Boolean(acct.charges_enabled),
+        stripeDetailsSubmitted: Boolean(acct.details_submitted),
+        stripeOnboardingStatus: status,
+      };
+      if (db) {
+        await db.collection('developers').doc(email).set(
+          { ...patch, lastUpdated: FieldValue.serverTimestamp() },
+          { merge: true }
+        );
+      } else if (existing) {
+        developersStore.set(email, { ...existing, ...patch });
+      }
+
+      res.json({
+        stripeConfigured: true,
+        connected: true,
+        accountId: acct.id,
+        payoutsEnabled: transfersReady,
+        chargesEnabled: Boolean(acct.charges_enabled),
+        detailsSubmitted: Boolean(acct.details_submitted),
+        status,
+      });
+    } catch (err) {
+      console.error('GET /api/developers/stripe/status error:', err);
+      res.status(500).json({ error: (err as Error).message || 'ตรวจสอบสถานะบัญชี Stripe ไม่สำเร็จ' });
+    }
+  });
+
+  app.post('/api/admin/payouts/stripe-transfer', async (req: Request, res: Response) => {
+    try {
+      if (!isStripeConfigured) {
+        res.status(503).json({ error: 'ยังไม่ได้ตั้งค่า STRIPE_SECRET_KEY บนเซิร์ฟเวอร์' });
+        return;
+      }
+      const body = (req.body || {}) as {
+        developerEmail?: string;
+        studioName?: string;
+        amount?: number;
+        note?: string;
+        paidBy?: string;
+      };
+      const paidBy = String(body.paidBy || '').trim().toLowerCase();
+      if (!isAdminEmail(paidBy)) {
+        res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้นที่สามารถสั่งโอนจ่ายผ่าน Stripe ได้' });
+        return;
+      }
+      const developerEmail = String(body.developerEmail || '').trim().toLowerCase();
+      const studioName = String(body.studioName || '').trim() || developerEmail;
+      const amount = Math.round(Number(body.amount || 0) * 100) / 100;
+      const amountSatang = Math.round(amount * 100);
+      if (!developerEmail || !Number.isFinite(amountSatang) || amountSatang < 100) {
+        res.status(400).json({ error: 'กรุณาระบุอีเมลค่ายและจำนวนเงินอย่างน้อย ฿1.00' });
+        return;
+      }
+
+      let devData: DeveloperProfile | undefined;
+      if (db) {
+        const snap = await db.collection('developers').doc(developerEmail).get();
+        if (snap.exists) devData = snap.data() as DeveloperProfile;
+      } else {
+        devData = developersStore.get(developerEmail);
+      }
+
+      const stripeAccountId = String(devData?.stripeAccountId || '').trim();
+      if (!stripeAccountId) {
+        res.status(400).json({
+          error: 'ค่ายผู้พัฒนานี้ยังไม่ได้เชื่อมต่อบัญชี Stripe (ให้ผู้พัฒนากดเชื่อมบัญชี Stripe ในหน้าโปรไฟล์ก่อน หรือเลือกโอนแบบ PromptPay/ธนาคารแทน)',
+        });
+        return;
+      }
+
+      const acct = await stripeApiRequest<{
+        id: string;
+        payouts_enabled?: boolean;
+        capabilities?: { transfers?: string };
+      }>(`/accounts/${encodeURIComponent(stripeAccountId)}`);
+      if (!acct.payouts_enabled && acct.capabilities?.transfers !== 'active') {
+        res.status(400).json({
+          error: 'บัญชี Stripe ของผู้พัฒนายังยืนยันตัวตนไม่เสร็จสิ้น จึงยังไม่สามารถรับโอนอัตโนมัติได้',
+        });
+        return;
+      }
+
+      const transfer = await stripeApiRequest<{ id: string }>('/transfers', {
+        method: 'POST',
+        idempotencyKey: `shenall_payout_${developerEmail}_${amountSatang}_${Math.floor(Date.now() / 60000)}`,
+        form: {
+          amount: amountSatang,
+          currency: 'thb',
+          destination: stripeAccountId,
+          description: `[${STRIPE_PROJECT_ID}] Payout to ${studioName}`,
+          'metadata[project]': STRIPE_PROJECT_ID,
+          'metadata[developerEmail]': developerEmail,
+          'metadata[studioName]': studioName.slice(0, 100),
+          'metadata[paidBy]': paidBy,
+          'metadata[note]': String(body.note || '').slice(0, 120),
+        },
+      });
+
+      const recordPayload: Omit<PayoutRecord, 'id'> = {
+        developerEmail,
+        studioName,
+        amount,
+        payoutMethod: 'stripe',
+        payoutBankName: 'Stripe Connect',
+        payoutAccountNumber: stripeAccountId,
+        payoutAccountName: devData?.payoutAccountName || studioName,
+        stripeTransferId: transfer.id,
+        stripeAccountId,
+        status: 'paid',
+        slipUrl: '',
+        note: String(body.note || '').trim() || `โอนจ่ายอัตโนมัติผ่าน Stripe (${transfer.id})`,
+        paidBy,
+        paidAt: new Date().toISOString(),
+      };
+
+      if (db) {
+        const docRef = await db.collection('payouts').add({
+          ...recordPayload,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        res.status(201).json({ success: true, payout: { id: docRef.id, ...recordPayload }, transferId: transfer.id });
+        return;
+      }
+
+      const record: PayoutRecord = { id: `pay-${Date.now()}`, ...recordPayload };
+      payoutsStore.unshift(record);
+      res.status(201).json({ success: true, payout: record, transferId: transfer.id });
+    } catch (err) {
+      console.error('POST /api/admin/payouts/stripe-transfer error:', err);
+      res.status(500).json({ error: (err as Error).message || 'โอนจ่ายผ่าน Stripe ไม่สำเร็จ' });
+    }
   });
 
   app.get('/api/payouts', async (req: Request, res: Response) => {
