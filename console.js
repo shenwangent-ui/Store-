@@ -846,8 +846,8 @@ function goToConsoleStep2() {
     const isPaid = document.getElementById('pricePaid')?.checked;
     if (isPaid) {
         const priceVal = parseFloat(document.getElementById('devAppPriceValue')?.value || '');
-        if (isNaN(priceVal) || priceVal <= 0) {
-            showToast('กรุณากำหนดราคาแอปมากกว่า 0 บาท');
+        if (isNaN(priceVal) || priceVal < 1) {
+            showToast('กรุณากำหนดราคาแอปอย่างน้อย ฿1.00');
             document.getElementById('devAppPriceValue')?.focus();
             return;
         }
@@ -2380,13 +2380,28 @@ window.togglePriceOptions = function() {
 window.calculateRevenue = function() {
     const priceInput = document.getElementById('devAppPriceValue');
     const revenueDisplay = document.getElementById('calculatedRevenue');
+    const routingHint = document.getElementById('devAppPriceRoutingHint');
 
     if (!priceInput || !revenueDisplay) return;
 
     let price = parseFloat(priceInput.value);
     if (isNaN(price) || price <= 0) {
         revenueDisplay.innerText = "0.00";
+        if (routingHint) {
+            routingHint.className = 'text-[11px] text-gray-500 mb-3';
+            routingHint.innerHTML = '• ราคาต่ำกว่า ฿10 (เช่น โปรโมชั่น): โอนเข้า PromptPay บัญชี นายวรากร ไฮ้สุวรรณ์ โดยตรง (แนบสลิป)<br>• ราคา ฿10 ขึ้นไป: ชำระผ่าน Stripe PromptPay อัตโนมัติ (ผู้รับ: STRIPE PAYMENTS (THAILAND) LTD)';
+        }
         return;
+    }
+
+    if (routingHint) {
+        if (price < 10) {
+            routingHint.className = 'text-[11px] font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5 mb-3';
+            routingHint.innerText = `ช่องทางที่จะใช้สำหรับราคา ฿${price.toFixed(2)}: โอนเข้า PromptPay บัญชี นายวรากร ไฮ้สุวรรณ์ โดยตรง + แนบสลิป (เพราะต่ำกว่า ฿10)`;
+        } else {
+            routingHint.className = 'text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5 mb-3';
+            routingHint.innerText = `ช่องทางที่จะใช้สำหรับราคา ฿${price.toFixed(2)}: Stripe PromptPay QR ปลดล็อกอัตโนมัติ (ชื่อผู้รับในแอปธนาคาร: STRIPE PAYMENTS (THAILAND) LTD)`;
+        }
     }
 
     let revenue = price * 0.85;
@@ -2521,7 +2536,7 @@ function renderAdminPromptPayPanel(payCfg, adminPurchases) {
                             </span>
                         </h3>
                         <p class="text-xs text-gray-600 mt-1">
-                            ปลดล็อกแอปอัตโนมัติทันทีที่โอนเงิน (ไม่ต้องแนบสลิป) และแยกโปรเจกต์ชัดเจนด้วย <strong class="font-mono">${escapeHtml(stripeProjectId)}</strong>
+                            ใช้สำหรับยอด <strong>฿10.00 ขึ้นไป</strong> (ปลดล็อกอัตโนมัติไม่ต้องแนบสลิป) · ชื่อผู้รับในแอปธนาคาร: <strong>${escapeHtml((payCfg && payCfg.stripeRecipientName) || 'STRIPE PAYMENTS (THAILAND) LTD')}</strong> · แท็กโปรเจกต์ <strong class="font-mono">${escapeHtml(stripeProjectId)}</strong>
                         </p>
                         <div class="text-[11px] text-gray-500 mt-1.5 flex flex-wrap items-center gap-2">
                             <span>Webhook URL: <code class="bg-white border border-gray-200 px-1.5 py-0.5 rounded font-mono text-gray-800">${escapeHtml(webhookUrl)}</code></span>
@@ -2541,9 +2556,9 @@ function renderAdminPromptPayPanel(payCfg, adminPurchases) {
                     <div class="w-12 h-12 rounded-2xl ${configured ? 'bg-emerald-600' : 'bg-amber-500'} text-white flex items-center justify-center text-2xl shrink-0">💳</div>
                     <div>
                         <h3 class="text-base font-bold text-gray-900 flex flex-wrap items-center gap-2">
-                            <span>ระบบรับชำระเงิน PromptPay QR + แนบสลิป (สำรอง / ราคาต่ำกว่า ฿10)</span>
+                            <span>ระบบรับชำระเงิน PromptPay QR + แนบสลิป ${stripeReady ? '(ยอดต่ำกว่า ฿10 · บัญชี นายวรากร ไฮ้สุวรรณ์)' : '(หลัก)'}</span>
                             <span class="text-[10px] px-2.5 py-0.5 rounded-full font-bold ${configured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-200 text-amber-900'}">
-                                ${configured ? 'พร้อมรับเงินเข้าบัญชีร้านค้า' : 'กรุณากรอกเบอร์/เลข PromptPay ด้านขวา'}
+                                ${configured ? (stripeReady ? 'เปิดรับอัตโนมัติเฉพาะราคาต่ำกว่า ฿10' : 'พร้อมรับเงินเข้าบัญชีร้านค้า') : 'กรุณากรอกเบอร์/เลข PromptPay ด้านขวา'}
                             </span>
                             <span class="text-[10px] px-2.5 py-0.5 rounded-full font-bold ${autoVerify ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-700'}">
                                 ${autoVerify ? '⚡ ตรวจสลิปอัตโนมัติ (API)' : '👤 แอดมินกดอนุมัติ 1 คลิก'}

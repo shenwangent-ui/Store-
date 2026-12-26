@@ -96,9 +96,11 @@ data class PaymentConfig(
     val paymentProvider: String = "promptpay_slip",
     val stripeConfigured: Boolean = false,
     val stripeMode: String = "",
+    val stripeRecipientName: String = "STRIPE PAYMENTS (THAILAND) LTD",
     val promptPayConfigured: Boolean = false,
     val promptPayId: String = "",
     val promptPayName: String = "Shenall Store",
+    val promptPayRecipientName: String = "นายวรากร ไฮ้สุวรรณ์",
     val autoSlipVerify: Boolean = false
 )
 
@@ -112,7 +114,8 @@ data class PromptPayQrInfo(
     val qrDataUrl: String,
     val paymentIntentId: String = "",
     val provider: String = "promptpay_slip",
-    val belowStripeMinimum: Boolean = false
+    val belowStripeMinimum: Boolean = false,
+    val recipientName: String = ""
 )
 
 data class StripePaymentStatus(

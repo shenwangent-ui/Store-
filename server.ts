@@ -1619,6 +1619,9 @@ async function startServer() {
   const STRIPE_PUBLISHABLE_KEY = cleanEnvVal(process.env.STRIPE_PUBLISHABLE_KEY);
   const STRIPE_WEBHOOK_SECRET = cleanEnvVal(process.env.STRIPE_WEBHOOK_SECRET);
   const STRIPE_PROJECT_ID = cleanEnvVal(process.env.STRIPE_PROJECT_ID) || 'shenall-store';
+  const STRIPE_RECIPIENT_NAME = cleanEnvVal(process.env.STRIPE_RECIPIENT_NAME) || 'STRIPE PAYMENTS (THAILAND) LTD';
+  const PROMPTPAY_RECIPIENT_NAME = cleanEnvVal(process.env.PROMPTPAY_RECIPIENT_NAME) || 'นายวรากร ไฮ้สุวรรณ์';
+  const STRIPE_MIN_AMOUNT_BAHT = 10;
   const isStripeConfigured = Boolean(STRIPE_SECRET_KEY && /^(sk|rk)_(test|live)_/.test(STRIPE_SECRET_KEY));
   const stripeMode: 'live' | 'test' | '' = !isStripeConfigured
     ? ''
@@ -2104,10 +2107,13 @@ async function startServer() {
       stripeMode,
       stripeWebhookConfigured: Boolean(STRIPE_WEBHOOK_SECRET),
       stripeProjectId: STRIPE_PROJECT_ID,
+      stripeRecipientName: STRIPE_RECIPIENT_NAME,
+      stripeMinAmountBaht: STRIPE_MIN_AMOUNT_BAHT,
       stripePublishableKey: isStripeConfigured ? STRIPE_PUBLISHABLE_KEY : '',
       promptPayConfigured: Boolean(cfg.promptPayId),
       promptPayId: cfg.promptPayId,
       promptPayName: cfg.promptPayName,
+      promptPayRecipientName: PROMPTPAY_RECIPIENT_NAME,
       autoSlipVerify: cfg.autoSlipVerify,
       currency: 'THB',
       countryCode: 'TH',
@@ -2172,10 +2178,11 @@ async function startServer() {
       }
 
       const amountSatang = Math.round(price * 100);
-      if (amountSatang < 1000) {
+      if (amountSatang < STRIPE_MIN_AMOUNT_BAHT * 100) {
         res.status(400).json({
-          error: `Stripe PromptPay รองรับยอดขั้นต่ำ ฿10.00 (ราคาแอปนี้คือ ฿${price.toFixed(2)}) กรุณาปรับราคาแอปหรือใช้ PromptPay แนบสลิปชั่วคราว`,
+          error: `ยอดชำระ ฿${price.toFixed(2)} ต่ำกว่าขั้นต่ำของ Stripe (฿${STRIPE_MIN_AMOUNT_BAHT.toFixed(2)}) ระบบจะเปลี่ยนไปใช้บัญชีพร้อมเพย์ของ Shenall Store โดยตรง`,
           belowStripeMinimum: true,
+          stripeMinAmountBaht: STRIPE_MIN_AMOUNT_BAHT,
         });
         return;
       }
@@ -2248,6 +2255,8 @@ async function startServer() {
         appName: repaired.name,
         amount: price,
         currency: 'THB',
+        recipientName: STRIPE_RECIPIENT_NAME,
+        merchantLabel: 'Shenall Store',
         qrDataUrl,
         hostedInstructionsUrl: qrInfo?.hosted_instructions_url || '',
         expiresAt,
@@ -2404,6 +2413,15 @@ async function startServer() {
         res.status(400).json({ error: 'แอปนี้เปิดให้ดาวน์โหลดฟรี' });
         return;
       }
+      if (isStripeConfigured && price >= STRIPE_MIN_AMOUNT_BAHT) {
+        res.status(409).json({
+          error: `ยอดชำระ ฿${price.toFixed(2)} ตั้งแต่ ฿${STRIPE_MIN_AMOUNT_BAHT.toFixed(2)} ขึ้นไป ต้องชำระผ่าน Stripe PromptPay เท่านั้น`,
+          provider: 'stripe',
+          stripeOnly: true,
+          stripeMinAmountBaht: STRIPE_MIN_AMOUNT_BAHT,
+        });
+        return;
+      }
 
       const payload = buildPromptPayPayload(cfg.promptPayId, price);
       const qrDataUrl = await QRCode.toDataURL(payload, {
@@ -2422,6 +2440,7 @@ async function startServer() {
         currency: 'THB',
         promptPayId: cfg.promptPayId,
         promptPayName: cfg.promptPayName,
+        recipientName: PROMPTPAY_RECIPIENT_NAME,
         autoSlipVerify: cfg.autoSlipVerify,
         payload,
         qrDataUrl,
@@ -3028,6 +3047,15 @@ async function startServer() {
       }
       const repaired = repairAppMediaUrls(target as unknown as Record<string, unknown>) as unknown as StoreApp;
       const price = Number(repaired.price || 0);
+      if (isStripeConfigured && price >= STRIPE_MIN_AMOUNT_BAHT) {
+        res.status(409).json({
+          error: `ยอดชำระ ฿${price.toFixed(2)} ตั้งแต่ ฿${STRIPE_MIN_AMOUNT_BAHT.toFixed(2)} ขึ้นไป ต้องชำระผ่าน Stripe PromptPay เท่านั้น`,
+          provider: 'stripe',
+          stripeOnly: true,
+          stripeMinAmountBaht: STRIPE_MIN_AMOUNT_BAHT,
+        });
+        return;
+      }
       if (!isPaidStoreApp(repaired as unknown as Record<string, unknown>)) {
         res.status(400).json({ error: 'แอปนี้เปิดให้ดาวน์โหลดฟรี' });
         return;

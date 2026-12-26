@@ -270,9 +270,13 @@ class StoreRepository(private val context: Context) {
                 paymentProvider = obj.optString("paymentProvider", "promptpay_slip"),
                 stripeConfigured = obj.optBoolean("stripeConfigured", false),
                 stripeMode = obj.optString("stripeMode", ""),
+                stripeRecipientName = obj.optString("stripeRecipientName", "STRIPE PAYMENTS (THAILAND) LTD")
+                    .ifBlank { "STRIPE PAYMENTS (THAILAND) LTD" },
                 promptPayConfigured = obj.optBoolean("promptPayConfigured", false),
                 promptPayId = obj.optString("promptPayId", ""),
                 promptPayName = obj.optString("promptPayName", "Shenall Store"),
+                promptPayRecipientName = obj.optString("promptPayRecipientName", "นายวรากร ไฮ้สุวรรณ์")
+                    .ifBlank { "นายวรากร ไฮ้สุวรรณ์" },
                 autoSlipVerify = obj.optBoolean("autoSlipVerify", false)
             )
         } catch (_: Exception) {
@@ -325,7 +329,9 @@ class StoreRepository(private val context: Context) {
                         autoSlipVerify = true,
                         qrDataUrl = qr,
                         paymentIntentId = piId,
-                        provider = "stripe"
+                        provider = "stripe",
+                        recipientName = obj.optString("recipientName", "STRIPE PAYMENTS (THAILAND) LTD")
+                            .ifBlank { "STRIPE PAYMENTS (THAILAND) LTD" }
                     )
                 )
             } else {
@@ -390,7 +396,9 @@ class StoreRepository(private val context: Context) {
                         promptPayId = obj.optString("promptPayId", ""),
                         promptPayName = obj.optString("promptPayName", "Shenall Store"),
                         autoSlipVerify = obj.optBoolean("autoSlipVerify", false),
-                        qrDataUrl = obj.optString("qrDataUrl", "")
+                        qrDataUrl = obj.optString("qrDataUrl", ""),
+                        recipientName = obj.optString("recipientName", "นายวรากร ไฮ้สุวรรณ์")
+                            .ifBlank { "นายวรากร ไฮ้สุวรรณ์" }
                     )
                 )
             } else {

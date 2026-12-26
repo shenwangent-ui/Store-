@@ -2726,6 +2726,10 @@ async function openPromptPayCheckout(appObj) {
     const stripeBox = document.getElementById('pp-stripe-status-box');
     const stripeStatusText = document.getElementById('pp-stripe-status-text');
     const stripeHostedLink = document.getElementById('pp-stripe-hosted-link');
+    const stripeRecipientBox = document.getElementById('pp-stripe-recipient-box');
+    const stripeRecipientLabel = document.getElementById('pp-stripe-recipient-label');
+    const stripeRecipientName = document.getElementById('pp-stripe-recipient-name');
+    const stripeRecipientNote = document.getElementById('pp-stripe-recipient-note');
 
     if (titleEl) titleEl.innerText = appObj.title || appObj.name || 'App';
     if (devEl) devEl.innerText = appObj.developer || 'Shenall Developer';
@@ -2740,6 +2744,7 @@ async function openPromptPayCheckout(appObj) {
     if (qrSavedNote) qrSavedNote.classList.add('hidden');
     if (crossBox) crossBox.classList.add('hidden');
     if (stripeBox) stripeBox.classList.add('hidden');
+    if (stripeRecipientBox) stripeRecipientBox.classList.add('hidden');
     if (stripeHostedLink) stripeHostedLink.classList.add('hidden');
     if (uploadQrImg) uploadQrImg.removeAttribute('src');
     if (sessionStatusEl) sessionStatusEl.innerText = 'กำลังรอสลิปจากอีกเครื่อง...';
@@ -2807,6 +2812,21 @@ async function openPromptPayCheckout(appObj) {
 
                 if (qrImg) qrImg.src = sData.qrDataUrl;
                 if (ppNameEl) ppNameEl.innerText = 'Shenall Store · Stripe PromptPay';
+                if (stripeRecipientBox) {
+                    stripeRecipientBox.className = 'w-full mt-2.5 px-3 py-2.5 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/70 text-left';
+                }
+                if (stripeRecipientLabel) {
+                    stripeRecipientLabel.className = 'text-[10px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300';
+                    stripeRecipientLabel.innerText = 'ผู้รับเงินที่จะแสดงในแอปธนาคาร (ยอด ฿10 ขึ้นไป)';
+                }
+                if (stripeRecipientName) {
+                    stripeRecipientName.className = 'text-xs font-extrabold text-indigo-950 dark:text-indigo-100 mt-0.5 break-words';
+                    stripeRecipientName.innerText = sData.recipientName || payCfg.stripeRecipientName || 'STRIPE PAYMENTS (THAILAND) LTD';
+                }
+                if (stripeRecipientNote) {
+                    stripeRecipientNote.className = 'text-[10px] text-indigo-800/80 dark:text-indigo-300/80 mt-0.5 leading-snug';
+                    stripeRecipientNote.innerText = 'ชำระผ่านบัญชีบริษัท Stripe ของ Shenall Store อัตโนมัติ ไม่ต้องแนบสลิป (หากราคาต่ำกว่า ฿10 ระบบจะสลับไปบัญชีพร้อมเพย์ของร้านโดยตรง)';
+                }
                 if (qrHint) qrHint.innerText = 'สแกนจ่ายจากเครื่องนี้หรืออีกเครื่องได้เลย ปลดล็อกอัตโนมัติไม่ต้องแนบสลิป';
                 if (qrContainer) qrContainer.classList.remove('hidden');
                 if (stripeStatusText) stripeStatusText.innerText = 'กำลังรอการยืนยันยอดจาก Stripe...';
@@ -2819,16 +2839,16 @@ async function openPromptPayCheckout(appObj) {
                 return;
             }
 
-            // If below Stripe ฿10 minimum and manual PromptPay is available, fall back smoothly
+            // Hybrid routing: if price < ฿10 and store PromptPay is configured, route directly to store PromptPay
             if (!sData.belowStripeMinimum || !payCfg.promptPayConfigured) {
                 if (stripeBox) stripeBox.classList.add('hidden');
+                if (stripeRecipientBox) stripeRecipientBox.classList.add('hidden');
                 if (warnEl) {
                     warnEl.innerText = sData.error || 'สร้าง QR PromptPay ผ่าน Stripe ไม่สำเร็จ';
                     warnEl.classList.remove('hidden');
                 }
                 return;
             }
-            // Otherwise fall through to manual PromptPay slip mode
             stripeCheckoutActive = false;
             if (stripeBox) stripeBox.classList.add('hidden');
             if (slipSection) slipSection.classList.remove('hidden');
@@ -2837,12 +2857,12 @@ async function openPromptPayCheckout(appObj) {
             if (pendingEl) pendingEl.classList.toggle('hidden', !isPending);
         }
 
-        // Manual PromptPay QR + slip upload (with cross-device slip link)
+        // Manual PromptPay QR + slip upload (used when price < ฿10 or Stripe is not configured)
         if (headerBadge) {
             headerBadge.className = 'inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-sky-600 text-white text-[11px] font-extrabold tracking-tight';
             headerBadge.innerText = 'PromptPay';
         }
-        if (headerTitle) headerTitle.innerText = 'สแกนจ่าย QR · Shenall Store';
+        if (headerTitle) headerTitle.innerText = (payCfg && payCfg.stripeConfigured) ? 'PromptPay ร้านค้า (ยอดต่ำกว่า ฿10)' : 'สแกนจ่าย QR · Shenall Store';
         if (qrHint) qrHint.innerText = 'สแกนด้วยแอปธนาคารใดก็ได้ (ยอดเงินล็อกอัตโนมัติ)';
 
         const qrPromise = fetch(`${getStoreApiBase()}/api/payments/promptpay-qr?appId=${encodeURIComponent(targetId)}`, { cache: 'no-store' })
@@ -2858,7 +2878,10 @@ async function openPromptPayCheckout(appObj) {
         const [qrResult, sessionResult] = await Promise.all([qrPromise, sessionPromise]);
         const data = qrResult.data || {};
         if (!qrResult.ok || data.setupRequired || !data.qrDataUrl) {
-            if (warnEl) warnEl.classList.remove('hidden');
+            if (warnEl) {
+                warnEl.innerText = data.error || 'ร้านค้ายังไม่ได้ตั้งค่าระบบชำระเงิน กรุณาติดต่อแอดมิน';
+                warnEl.classList.remove('hidden');
+            }
             if (submitBtn) submitBtn.disabled = true;
             return;
         }
@@ -2873,6 +2896,25 @@ async function openPromptPayCheckout(appObj) {
         if (qrImg) qrImg.src = data.qrDataUrl;
         if (ppNameEl) ppNameEl.innerText = data.promptPayName || 'Shenall Store';
         if (ppIdEl) ppIdEl.innerText = promptPayCurrentId;
+        if (payCfg && payCfg.stripeConfigured && Number(data.amount ?? appObj.price ?? 0) < 10) {
+            if (stripeRecipientBox) {
+                stripeRecipientBox.className = 'w-full mt-2.5 px-3 py-2.5 rounded-xl bg-sky-50/90 dark:bg-sky-950/45 border border-sky-200 dark:border-sky-800/70 text-left';
+            }
+            if (stripeRecipientLabel) {
+                stripeRecipientLabel.className = 'text-[10px] font-bold uppercase tracking-wide text-sky-700 dark:text-sky-300';
+                stripeRecipientLabel.innerText = 'ผู้รับเงินที่จะแสดงในแอปธนาคาร (ยอดต่ำกว่า ฿10)';
+            }
+            if (stripeRecipientName) {
+                stripeRecipientName.className = 'text-xs font-extrabold text-sky-950 dark:text-sky-100 mt-0.5 break-words';
+                stripeRecipientName.innerText = data.recipientName || payCfg.promptPayRecipientName || 'นายวรากร ไฮ้สุวรรณ์';
+            }
+            if (stripeRecipientNote) {
+                stripeRecipientNote.className = 'text-[10px] text-sky-800/85 dark:text-sky-300/85 mt-0.5 leading-snug';
+                stripeRecipientNote.innerText = 'เนื่องจากยอดชำระต่ำกว่า ฿10.00 (เช่น ราคาโปรโมชั่น) ระบบจึงให้โอนเข้าบัญชีพร้อมเพย์ชื่อ นายวรากร ไฮ้สุวรรณ์ (ผู้ดูแล Shenall Store) โดยตรงและแนบสลิป (ยอด ฿10 ขึ้นไปจะใช้บัญชี Stripe)';
+            }
+        } else if (stripeRecipientBox) {
+            stripeRecipientBox.classList.add('hidden');
+        }
         if (qrContainer) qrContainer.classList.remove('hidden');
         if (submitBtn) submitBtn.disabled = false;
 

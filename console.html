@@ -443,7 +443,8 @@
                         <!-- 🌟 ตัวเลือกสำหรับแอปเสียเงิน (ตั้งราคา) -->
                         <div id="paid-options-container" class="mt-4 p-5 bg-gray-50 rounded-2xl border border-gray-200 hidden">
                             <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">ราคาแอปพลิเคชัน (บาท) *</label>
-                            <input type="number" id="devAppPriceValue" min="1" placeholder="เช่น 29" oninput="calculateRevenue()" class="w-full border border-gray-300 rounded-xl px-5 py-3 focus:border-blue-500 outline-none mb-4">
+                            <input type="number" id="devAppPriceValue" min="1" placeholder="เช่น 1 หรือ 29" oninput="calculateRevenue()" class="w-full border border-gray-300 rounded-xl px-5 py-3 focus:border-blue-500 outline-none mb-1.5">
+                            <p id="devAppPriceRoutingHint" class="text-[11px] text-gray-500 mb-3">• ราคาต่ำกว่า ฿10 (เช่น โปรโมชั่น): โอนเข้า PromptPay บัญชี นายวรากร ไฮ้สุวรรณ์ โดยตรง (แนบสลิป)<br>• ราคา ฿10 ขึ้นไป: ชำระผ่าน Stripe PromptPay อัตโนมัติ (ผู้รับ: STRIPE PAYMENTS (THAILAND) LTD)</p>
                             
                             <div class="bg-blue-50 p-4 rounded-xl border border-blue-100 flex justify-between items-center">
                                 <div>

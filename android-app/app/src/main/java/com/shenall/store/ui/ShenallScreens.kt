@@ -2568,7 +2568,7 @@ private fun PromptPayCheckoutSheet(
                 isLoadingQr = false
                 return@LaunchedEffect
             }
-            // Fall through to manual PromptPay when app price < ฿10 and manual PromptPay is set
+            // Hybrid routing: price < ฿10 routes directly to Shenall Store PromptPay QR + slip
         }
 
         val result = withContext(Dispatchers.IO) { repository.fetchPromptPayQr(app.id) }
@@ -2694,11 +2694,13 @@ private fun PromptPayCheckoutSheet(
             saveQrPngToGallery(context, bytes, qrFileName)
         }
         qrSaved = ok
-        android.widget.Toast.makeText(
-            context,
-            if (ok) s.checkoutQrAutoSaved else s.checkoutQrSaveFailed,
-            android.widget.Toast.LENGTH_SHORT
-        ).show()
+        if (!ok) {
+            android.widget.Toast.makeText(
+                context,
+                s.checkoutQrSaveFailed,
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     ModalBottomSheet(
@@ -2939,12 +2941,70 @@ private fun PromptPayCheckoutSheet(
                                     Text(s.checkoutSaveQr, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
+                            val isStripeQr = currentQr.provider == "stripe"
+                            if (isStripeQr || (paymentConfig.stripeConfigured && currentQr.amount < 10.0)) {
+                                val cardAccent = if (isStripeQr) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color(0xFF0284C7)
+                                }
+                                val recipientDisplay = if (isStripeQr) {
+                                    currentQr.recipientName
+                                        .ifBlank { paymentConfig.stripeRecipientName }
+                                        .ifBlank { "STRIPE PAYMENTS (THAILAND) LTD" }
+                                } else {
+                                    currentQr.recipientName
+                                        .ifBlank { paymentConfig.promptPayRecipientName }
+                                        .ifBlank { "นายวรากร ไฮ้สุวรรณ์" }
+                                }
+                                val recipientLabel = if (isStripeQr) {
+                                    s.checkoutBankRecipientLabel
+                                } else {
+                                    s.checkoutStoreRecipientLabel
+                                }
+                                val recipientNote = if (isStripeQr) {
+                                    s.checkoutBankRecipientNote
+                                } else {
+                                    s.checkoutStoreRecipientNote
+                                }
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = cardAccent.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, cardAccent.copy(alpha = 0.28f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = recipientLabel,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = cardAccent
+                                        )
+                                        Text(
+                                            text = recipientDisplay,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                        Text(
+                                            text = recipientNote,
+                                            fontSize = 10.sp,
+                                            lineHeight = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                             if (qrSaved) {
                                 Text(
                                     text = s.checkoutQrAutoSaved,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }

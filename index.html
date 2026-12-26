@@ -638,6 +638,11 @@
                         </span>
                         <button type="button" onclick="downloadPromptPayQr(false)" class="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">บันทึกรูป QR</button>
                     </div>
+                    <div id="pp-stripe-recipient-box" class="hidden w-full mt-2.5 px-3 py-2.5 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/70 text-left">
+                        <div id="pp-stripe-recipient-label" class="text-[10px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">ผู้รับเงินที่จะแสดงในแอปธนาคาร</div>
+                        <div id="pp-stripe-recipient-name" class="text-xs font-extrabold text-indigo-950 dark:text-indigo-100 mt-0.5 break-words">STRIPE PAYMENTS (THAILAND) LTD</div>
+                        <div id="pp-stripe-recipient-note" class="text-[10px] text-indigo-800/80 dark:text-indigo-300/80 mt-0.5 leading-snug">ราคา ฿10.00 ขึ้นไปชำระผ่านบัญชีบริษัท Stripe ของ Shenall Store และปลดล็อกอัตโนมัติ (ราคาต่ำกว่า ฿10 จะโอนเข้าบัญชีพร้อมเพย์ร้านค้าโดยตรง)</div>
+                    </div>
                     <div id="pp-qr-saved-note" class="hidden text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mt-1.5">ดาวน์โหลดรูป QR ลงเครื่องแล้ว เปิดแอปธนาคารเพื่อสแกนได้ทันที</div>
                     <div id="pp-qr-hint" class="text-[11px] text-slate-500 dark:text-zinc-400 mt-1">สแกนด้วยแอปธนาคารใดก็ได้ (ยอดเงินล็อกอัตโนมัติ)</div>
                 </div>
