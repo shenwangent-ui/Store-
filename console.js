@@ -526,7 +526,18 @@ window.startDeveloperStripeConnect = async function() {
         if (!res.ok || !data.url) throw new Error(data.error || 'สร้างลิงก์เชื่อมบัญชี Stripe ไม่สำเร็จ');
         window.location.href = data.url;
     } catch (err) {
-        showToast('❌ ' + (err && err.message ? err.message : 'เชื่อม Stripe ไม่สำเร็จ'));
+        const msg = (err && err.message) ? err.message : 'เชื่อม Stripe ไม่สำเร็จ';
+        const badge = document.getElementById('dev-stripe-status-badge');
+        const desc = document.getElementById('dev-stripe-status-desc');
+        if (badge) {
+            badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold';
+            badge.innerText = 'ยังเชื่อมไม่สำเร็จ';
+        }
+        if (desc) {
+            desc.className = 'text-[11px] text-amber-800 mt-1 leading-relaxed';
+            desc.innerText = msg;
+        }
+        showToast('❌ ' + msg);
         if (btn) { btn.disabled = false; btn.innerText = orig; }
     }
 };
@@ -3416,7 +3427,7 @@ function renderMonthlyPayoutCard(d, preview) {
                             </tbody>
                         </table>
                         <div class="px-3 py-1.5 text-[10px] text-sky-800/80 bg-sky-50/40 border-t border-sky-100">
-                            คำนวณจากยอดคำสั่งซื้อจริงที่ตรวจสลิปผ่านแล้วเท่านั้น — ไม่ต้องโอนทีละ ฿0.85 ให้ระบบสะสมจนครบขั้นต่ำ ฿${Number(preview.minPayoutBaht || 10).toFixed(0)} แล้วโอนรวมก้อนเดียวจากบัญชี ${escapeHtml(preview.directRecipientName || 'นายวรากร ไฮ้สุวรรณ์')}
+                            ตัดยอดทุกสิ้นเดือน (23:59 น.) · โอนวันที่ 1 ของทุกเดือนพร้อม Stripe (ภายในวันที่ 1–5) — คำนวณจากออเดอร์จริงที่ตรวจสลิปผ่านแล้ว ถ้ายอดสะสมไม่ถึง ฿${Number(preview.minPayoutBaht || 10).toFixed(0)} จะทบไปรอบเดือนถัดไป
                         </div>
                    </div>`
                 : ''}`
@@ -3427,14 +3438,14 @@ function renderMonthlyPayoutCard(d, preview) {
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
                 <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-xs font-black text-indigo-950">🗓️ โอนจ่ายผู้พัฒนาอัตโนมัติ (Stripe Connect · ทุกวันที่ 1 ของเดือน)</span>
+                    <span class="text-xs font-black text-indigo-950">🗓️ รอบโอนจ่ายผู้พัฒนา (ทุกวันที่ 1 ของเดือน · ตัดยอดสิ้นเดือน 23:59 น.)</span>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">
                         ${enabled ? 'เปิดทำงานอัตโนมัติ' : 'หยุดชั่วคราว'}
                     </span>
                 </div>
                 <div class="text-[11px] text-indigo-900/80 mt-1 flex flex-wrap gap-x-4 gap-y-1">
-                    <span>รอบถัดไป: <strong>${escapeHtml(d.nextPayoutDateLabel || '-')}</strong> (เวลาไทย)</span>
-                    <span>ขั้นต่ำต่อรอบ: <strong>฿${Number(d.minPayoutBaht || 10).toFixed(2)}</strong></span>
+                    <span>รอบถัดไป: <strong>${escapeHtml(d.nextPayoutDateLabel || '-')}</strong> (เวลาไทย · เผื่อดำเนินการ 1–5)</span>
+                    <span>ขั้นต่ำต่อรอบ: <strong>฿${Number(d.minPayoutBaht || 10).toFixed(2)}</strong> (ต่ำกว่าทบเดือนหน้า)</span>
                     <span>ยอดพร้อมใช้ Stripe: <strong class="text-emerald-700">${availText}</strong></span>
                     <span>ยอดขาเข้า (รอเคลียร์): <strong>${pendText}</strong></span>
                 </div>

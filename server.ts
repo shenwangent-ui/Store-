@@ -3902,7 +3902,30 @@ async function startServer() {
       });
     } catch (err) {
       console.error('POST /api/developers/stripe/connect error:', err);
-      res.status(500).json({ error: (err as Error).message || 'สร้างลิงก์เชื่อมบัญชี Stripe ไม่สำเร็จ' });
+      const rawMsg = String((err as Error)?.message || '');
+      const lower = rawMsg.toLowerCase();
+      if (lower.includes('signed up for connect') || lower.includes('connect is not enabled')) {
+        res.status(400).json({
+          code: 'connect_not_enabled',
+          error: 'บัญชี Stripe ของสโตร์ยังไม่ได้เปิดใช้งาน Stripe Connect — ให้แอดมินเข้าไปเปิดใช้งานที่ dashboard.stripe.com/connect (โหมด Live) ก่อน หรือรับโอนผ่าน PromptPay/บัญชีธนาคารทุกวันที่ 1 ได้ตามปกติ',
+        });
+        return;
+      }
+      if (lower.includes('does not have the required permissions') || lower.includes('permission')) {
+        res.status(403).json({
+          code: 'connect_permission_missing',
+          error: 'คีย์ Stripe ของเซิร์ฟเวอร์ยังไม่มีสิทธิ์สร้างบัญชี Connect — กรุณาเปิดสิทธิ์ Connected accounts (Write) ใน Stripe Dashboard แล้วลองใหม่',
+        });
+        return;
+      }
+      if (lower.includes('cannot create') || lower.includes('express') || lower.includes('self-serve') || lower.includes('not supported') || lower.includes('transfers')) {
+        res.status(400).json({
+          code: 'connect_region_restricted',
+          error: `Stripe ประเทศไทยยังไม่เปิดให้สร้างบัญชี Express เชื่อมต่ออัตโนมัติสำหรับบัญชีนี้ (${rawMsg}) — กรุณาติดต่อ Stripe Support เพื่อขอเปิดสิทธิ์แพลตฟอร์ม หรือใช้ PromptPay/บัญชีธนาคารรับโอนทุกวันที่ 1 ของเดือนแทน`,
+        });
+        return;
+      }
+      res.status(500).json({ error: rawMsg || 'สร้างลิงก์เชื่อมบัญชี Stripe ไม่สำเร็จ' });
     }
   });
 
