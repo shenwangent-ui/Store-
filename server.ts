@@ -108,6 +108,8 @@ interface DeveloperProfile {
   stripeChargesEnabled?: boolean;
   stripeDetailsSubmitted?: boolean;
   stripeOnboardingStatus?: 'not_connected' | 'pending' | 'active';
+  stripeApiVersion?: 'v1' | 'v2';
+  stripeAccountConfig?: 'recipient' | 'merchant';
 }
 
 interface PayoutRecord {
@@ -1688,6 +1690,47 @@ async function startServer() {
     const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
     if (!res.ok) {
       const msg = json?.error?.message || `Stripe API error (${res.status})`;
+      throw new Error(msg);
+    }
+    return json;
+  };
+
+  const STRIPE_V2_VERSION = (process.env.STRIPE_V2_VERSION || '2026-12-16.preview').trim();
+
+  const stripeV2ApiRequest = async <T = Record<string, unknown>>(
+    endpoint: string,
+    options?: {
+      method?: 'GET' | 'POST';
+      json?: Record<string, unknown>;
+      idempotencyKey?: string;
+    }
+  ): Promise<T> => {
+    if (!isStripeConfigured) {
+      throw new Error('ยังไม่ได้ตั้งค่า STRIPE_SECRET_KEY บนเซิร์ฟเวอร์');
+    }
+    const method = options?.method || 'GET';
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${STRIPE_SECRET_KEY}`,
+      'Stripe-Version': STRIPE_V2_VERSION,
+    };
+    if (options?.idempotencyKey) {
+      headers['Idempotency-Key'] = options.idempotencyKey;
+    }
+    let body: string | undefined;
+    if (method === 'POST' && options?.json) {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(options.json);
+    }
+    const res = await fetch(`https://api.stripe.com/v2${endpoint}`, {
+      method,
+      headers,
+      body,
+    });
+    const json = (await res.json().catch(() => ({}))) as T & {
+      error?: { message?: string; code?: string; type?: string };
+    };
+    if (!res.ok) {
+      const msg = json?.error?.message || json?.error?.type || `Stripe v2 API error (${res.status})`;
       throw new Error(msg);
     }
     return json;
@@ -3845,39 +3888,121 @@ async function startServer() {
       }
 
       let stripeAccountId = String(existing?.stripeAccountId || '').trim();
+      let stripeApiVersion: 'v1' | 'v2' = existing?.stripeApiVersion || (stripeAccountId ? 'v1' : 'v2');
+      let stripeAccountConfig: 'recipient' | 'merchant' = existing?.stripeAccountConfig || 'recipient';
+      const displayName = (existing?.brandName || body.brandName || email).slice(0, 100);
+
       if (!stripeAccountId) {
-        const acct = await stripeApiRequest<{ id: string }>('/accounts', {
-          method: 'POST',
-          form: {
-            type: 'express',
-            country: 'TH',
-            email,
-            'capabilities[transfers][requested]': 'true',
-            'metadata[project]': STRIPE_PROJECT_ID,
-            'metadata[developerEmail]': email,
-            'metadata[studioName]': (existing?.brandName || body.brandName || email).slice(0, 100),
-          },
-        });
-        stripeAccountId = acct.id;
+        try {
+          const acct = await stripeV2ApiRequest<{ id: string }>('/core/accounts', {
+            method: 'POST',
+            json: {
+              contact_email: email,
+              display_name: displayName,
+              dashboard: 'express',
+              identity: {
+                country: 'th',
+              },
+              defaults: {
+                responsibilities: {
+                  fees_collector: 'stripe',
+                  losses_collector: 'stripe',
+                },
+              },
+              configuration: {
+                recipient: {
+                  capabilities: {
+                    stripe_balance: {
+                      stripe_transfers: { requested: true },
+                    },
+                  },
+                },
+              },
+            },
+          });
+          stripeAccountId = acct.id;
+          stripeApiVersion = 'v2';
+          stripeAccountConfig = 'recipient';
+        } catch (v2RecipientErr) {
+          const errMsg = String((v2RecipientErr as Error)?.message || '').toLowerCase();
+          const canRetryMerchant =
+            errMsg.includes('recipient') ||
+            errMsg.includes('express') ||
+            errMsg.includes('dashboard') ||
+            errMsg.includes('stripe_balance') ||
+            errMsg.includes('stripe_transfers') ||
+            errMsg.includes('capability') ||
+            errMsg.includes('configuration');
+          if (!canRetryMerchant) throw v2RecipientErr;
+          const acctFallback = await stripeV2ApiRequest<{ id: string }>('/core/accounts', {
+            method: 'POST',
+            json: {
+              contact_email: email,
+              display_name: displayName,
+              dashboard: 'full',
+              identity: {
+                country: 'th',
+              },
+              defaults: {
+                responsibilities: {
+                  fees_collector: 'stripe',
+                  losses_collector: 'stripe',
+                },
+              },
+              configuration: {
+                merchant: {
+                  capabilities: {
+                    card_payments: { requested: true },
+                  },
+                },
+              },
+            },
+          });
+          stripeAccountId = acctFallback.id;
+          stripeApiVersion = 'v2';
+          stripeAccountConfig = 'merchant';
+        }
       }
 
       const origin = getPublicRequestOrigin(req);
       const returnUrl = `${origin}/console.html?stripe_connect=return`;
       const refreshUrl = `${origin}/console.html?stripe_connect=refresh`;
 
-      const link = await stripeApiRequest<{ url: string }>('/account_links', {
-        method: 'POST',
-        form: {
-          account: stripeAccountId,
-          refresh_url: refreshUrl,
-          return_url: returnUrl,
-          type: 'account_onboarding',
-        },
-      });
+      let onboardingUrl = '';
+      if (stripeApiVersion === 'v2') {
+        const v2Link = await stripeV2ApiRequest<{ url: string }>('/core/account_links', {
+          method: 'POST',
+          json: {
+            account: stripeAccountId,
+            use_case: {
+              type: 'account_onboarding',
+              account_onboarding: {
+                configurations: [stripeAccountConfig],
+                refresh_url: refreshUrl,
+                return_url: returnUrl,
+              },
+            },
+          },
+        });
+        onboardingUrl = v2Link.url;
+      } else {
+        const v1Link = await stripeApiRequest<{ url: string }>('/account_links', {
+          method: 'POST',
+          form: {
+            account: stripeAccountId,
+            refresh_url: refreshUrl,
+            return_url: returnUrl,
+            type: 'account_onboarding',
+          },
+        });
+        onboardingUrl = v1Link.url;
+      }
 
       const stripePatch: Partial<DeveloperProfile> = {
         email,
         stripeAccountId,
+        stripeApiVersion,
+        stripeAccountConfig,
         stripeOnboardingStatus: existing?.stripePayoutsEnabled ? 'active' : 'pending',
       };
       if (db) {
@@ -3898,7 +4023,9 @@ async function startServer() {
       res.json({
         success: true,
         accountId: stripeAccountId,
-        url: link.url,
+        apiVersion: stripeApiVersion,
+        configuration: stripeAccountConfig,
+        url: onboardingUrl,
       });
     } catch (err) {
       console.error('POST /api/developers/stripe/connect error:', err);
@@ -3911,17 +4038,10 @@ async function startServer() {
         });
         return;
       }
-      if (lower.includes('does not have the required permissions') || lower.includes('permission')) {
+      if (lower.includes('does not have the required permissions') || lower.includes('permission') || lower.includes('v2_account')) {
         res.status(403).json({
           code: 'connect_permission_missing',
-          error: 'คีย์ Stripe ของเซิร์ฟเวอร์ยังไม่มีสิทธิ์สร้างบัญชี Connect — กรุณาเปิดสิทธิ์ Connected accounts (Write) ใน Stripe Dashboard แล้วลองใหม่',
-        });
-        return;
-      }
-      if (lower.includes('cannot create') || lower.includes('express') || lower.includes('self-serve') || lower.includes('not supported') || lower.includes('transfers')) {
-        res.status(400).json({
-          code: 'connect_region_restricted',
-          error: `Stripe ประเทศไทยยังไม่เปิดให้สร้างบัญชี Express เชื่อมต่ออัตโนมัติสำหรับบัญชีนี้ (${rawMsg}) — กรุณาติดต่อ Stripe Support เพื่อขอเปิดสิทธิ์แพลตฟอร์ม หรือใช้ PromptPay/บัญชีธนาคารรับโอนทุกวันที่ 1 ของเดือนแทน`,
+          error: `คีย์ Stripe ของเซิร์ฟเวอร์ยังไม่มีสิทธิ์ Accounts v2 / Connect — กรุณาเปิดสิทธิ์ Core Accounts / Merchant Configuration (Write) บนคีย์ SHENALL PAY (${rawMsg})`,
         });
         return;
       }
@@ -3958,21 +4078,59 @@ async function startServer() {
         return;
       }
 
-      const acct = await stripeApiRequest<{
-        id: string;
-        payouts_enabled?: boolean;
-        charges_enabled?: boolean;
-        details_submitted?: boolean;
-        capabilities?: { transfers?: string };
-      }>(`/accounts/${encodeURIComponent(stripeAccountId)}`);
+      let transfersReady = false;
+      let chargesEnabled = false;
+      let detailsSubmitted = false;
 
-      const transfersReady = Boolean(acct.payouts_enabled || acct.capabilities?.transfers === 'active');
-      const status: DeveloperProfile['stripeOnboardingStatus'] = transfersReady ? 'active' : 'pending';
+      if (existing?.stripeApiVersion === 'v2') {
+        const v2Acct = await stripeV2ApiRequest<{
+          id: string;
+          configuration?: {
+            recipient?: {
+              capabilities?: {
+                stripe_balance?: {
+                  stripe_transfers?: { status?: string };
+                  payouts?: { status?: string };
+                };
+              };
+            };
+            merchant?: {
+              capabilities?: {
+                card_payments?: { status?: string };
+              };
+            };
+          };
+          requirements?: {
+            summary?: {
+              minimum_deadline?: { status?: string };
+            };
+          };
+        }>(`/core/accounts/${encodeURIComponent(stripeAccountId)}?include[]=configuration.recipient&include[]=configuration.merchant&include[]=requirements`);
+        const transferStatus = v2Acct.configuration?.recipient?.capabilities?.stripe_balance?.stripe_transfers?.status;
+        const payoutStatus = v2Acct.configuration?.recipient?.capabilities?.stripe_balance?.payouts?.status;
+        const cardStatus = v2Acct.configuration?.merchant?.capabilities?.card_payments?.status;
+        transfersReady = transferStatus === 'active' || payoutStatus === 'active';
+        chargesEnabled = cardStatus === 'active';
+        detailsSubmitted = transfersReady || chargesEnabled || v2Acct.requirements?.summary?.minimum_deadline?.status === 'eventually_due';
+      } else {
+        const acct = await stripeApiRequest<{
+          id: string;
+          payouts_enabled?: boolean;
+          charges_enabled?: boolean;
+          details_submitted?: boolean;
+          capabilities?: { transfers?: string };
+        }>(`/accounts/${encodeURIComponent(stripeAccountId)}`);
+        transfersReady = Boolean(acct.payouts_enabled || acct.capabilities?.transfers === 'active');
+        chargesEnabled = Boolean(acct.charges_enabled);
+        detailsSubmitted = Boolean(acct.details_submitted);
+      }
+
+      const status: DeveloperProfile['stripeOnboardingStatus'] = (transfersReady || chargesEnabled) ? 'active' : 'pending';
       const patch = {
-        stripeAccountId: acct.id,
+        stripeAccountId,
         stripePayoutsEnabled: transfersReady,
-        stripeChargesEnabled: Boolean(acct.charges_enabled),
-        stripeDetailsSubmitted: Boolean(acct.details_submitted),
+        stripeChargesEnabled: chargesEnabled,
+        stripeDetailsSubmitted: detailsSubmitted,
         stripeOnboardingStatus: status,
       };
       if (db) {
@@ -3987,10 +4145,10 @@ async function startServer() {
       res.json({
         stripeConfigured: true,
         connected: true,
-        accountId: acct.id,
+        accountId: stripeAccountId,
         payoutsEnabled: transfersReady,
-        chargesEnabled: Boolean(acct.charges_enabled),
-        detailsSubmitted: Boolean(acct.details_submitted),
+        chargesEnabled,
+        detailsSubmitted,
         status,
       });
     } catch (err) {
