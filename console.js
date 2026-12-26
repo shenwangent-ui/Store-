@@ -2917,8 +2917,9 @@ function renderAdminDashboardList() {
                 ? '<span class="text-[10px] bg-red-100 text-red-700 font-bold px-2 py-0.5 rounded-full ml-1">ปฏิเสธแล้ว</span>'
                 : '<span class="text-[10px] bg-orange-100 text-orange-700 font-bold px-2 py-0.5 rounded-full ml-1">รออนุมัติ</span>');
 
+        const isLegacyMockApk = Boolean(app.apkUrl && String(app.apkUrl).startsWith('/api/mock-files/'));
         const apkLink = app.apkUrl && !app.apkUrl.startsWith('#')
-            ? `<a href="${escapeHtml(app.apkUrl)}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-bold text-blue-600 hover:underline mr-3">📦 ตรวจสอบ/ดาวน์โหลดไฟล์</a>`
+            ? `<a href="${escapeHtml(app.apkUrl)}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-bold ${isLegacyMockApk ? 'text-red-600' : 'text-blue-600'} hover:underline mr-3">${isLegacyMockApk ? '⚠️ ไฟล์เก่าชั่วคราว (กรุณาอัปโหลดใหม่ขึ้น R2)' : '📦 ตรวจสอบ/ดาวน์โหลดไฟล์'}</a>`
             : '';
         const privacyLink = app.privacyPolicyUrl
             ? `<a href="${escapeHtml(app.privacyPolicyUrl)}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-gray-500 hover:underline">🔒 นโยบายความเป็นส่วนตัว</a>`
@@ -3142,6 +3143,9 @@ function renderThreeAIAgentsPanel(overview, reportsList) {
                     💰 สั่ง AI 3 ปิดงบ &amp; แจกจ่ายรายได้
                 </button>
             </div>
+            <div id="monthlyAutoPayoutCard" class="mb-4 rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4">
+                <div class="text-xs text-indigo-800 font-bold">กำลังโหลดสถานะโอนอัตโนมัติรายเดือน (Stripe Connect)...</div>
+            </div>
             ${subAgentsList(accounting.subAgents, fallbackSubs)}
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4 text-xs">
                 <div class="p-3 rounded-xl bg-gray-50 border border-gray-100">
@@ -3279,7 +3283,201 @@ function renderThreeAIAgentsPanel(overview, reportsList) {
             ${tabBodyHtml}
         </div>
     `;
+    if (tab === 'accounting') {
+        loadMonthlyPayoutSchedule();
+    }
 }
+
+window.__monthlyPayoutConfirmArmed = false;
+
+window.loadMonthlyPayoutSchedule = async function() {
+    const card = document.getElementById('monthlyAutoPayoutCard');
+    if (!card) return;
+    const userStr = localStorage.getItem('shenall_user');
+    const user = userStr ? JSON.parse(userStr) : null;
+    if (!user || !user.email) return;
+    try {
+        const res = await fetch(`${API_BASE_URL}/api/admin/payouts/monthly-schedule?adminEmail=${encodeURIComponent(user.email)}`, { cache: 'no-store' });
+        if (!res.ok) {
+            card.innerHTML = `<div class="text-xs text-amber-800 font-semibold">ไม่สามารถโหลดสถานะโอนอัตโนมัติได้</div>`;
+            return;
+        }
+        const d = await res.json();
+        window.__monthlyPayoutState = d;
+        renderMonthlyPayoutCard(d, window.__monthlyPayoutPreview || null);
+    } catch {
+        card.innerHTML = `<div class="text-xs text-amber-800 font-semibold">ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อเช็กตารางโอนอัตโนมัติได้</div>`;
+    }
+};
+
+function renderMonthlyPayoutCard(d, preview) {
+    const card = document.getElementById('monthlyAutoPayoutCard');
+    if (!card || !d) return;
+    const enabled = Boolean(d.autoMonthlyPayoutEnabled);
+    const bal = d.balance || {};
+    const availText = bal.availableBaht !== null && bal.availableBaht !== undefined
+        ? `฿${Number(bal.availableBaht).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : '-';
+    const pendText = bal.pendingBaht !== null && bal.pendingBaht !== undefined
+        ? `฿${Number(bal.pendingBaht).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : '-';
+    const lastSum = d.lastRunSummary;
+    const lastRunHtml = lastSum
+        ? `<div class="text-[11px] text-indigo-900/80 mt-2">รอบล่าสุด (${escapeHtml(lastSum.monthKey || '-')}): โอนสำเร็จ <strong>${Number(lastSum.transferredCount || 0)}</strong> ค่าย (รวม <strong>฿${Number(lastSum.totalTransferred || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>)${lastSum.waitingBalanceCount ? ` · รอยอดพร้อมใช้ ${Number(lastSum.waitingBalanceCount)} ค่าย` : ''}${lastSum.failedCount ? ` · ล้มเหลว ${Number(lastSum.failedCount)} ค่าย` : ''}</div>`
+        : '';
+
+    const balWarnHtml = bal.error
+        ? `<div class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-2">⚠️ ${escapeHtml(bal.error)}</div>`
+        : '';
+
+    const previewItems = preview && Array.isArray(preview.items) ? preview.items : null;
+    const previewBadge = (el) => {
+        if (el === 'ready') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">พร้อมโอน</span>';
+        if (el === 'already_paid_this_month') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-700">โอนรอบนี้แล้ว</span>';
+        if (el === 'not_connected') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">ยังไม่เชื่อม Stripe</span>';
+        if (el === 'below_minimum') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">ต่ำกว่าขั้นต่ำ</span>';
+        if (el === 'held_only') return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">ระงับจ่าย</span>';
+        return '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-500">ไม่มียอดค้าง</span>';
+    };
+    const previewHtml = previewItems
+        ? `<div class="mt-3 bg-white rounded-xl border border-indigo-100 overflow-x-auto">
+                <div class="px-3 py-2 border-b border-indigo-100 flex items-center justify-between text-[11px]">
+                    <span class="font-bold text-indigo-950">ตัวอย่างยอดจ่ายจริงจากรายการ Stripe เดือน ${escapeHtml(preview.monthKey || '')} (ส่วนแบ่ง 85%)</span>
+                    <span class="font-bold text-emerald-700">พร้อมโอนรวม ฿${Number(preview.totalReadyBaht || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+                ${previewItems.length === 0
+                    ? '<div class="p-3 text-xs text-gray-400 text-center">ยังไม่มีรายการซื้อผ่าน Stripe ที่มียอดค้างจ่าย</div>'
+                    : `<table class="w-full text-left text-[11px]">
+                        <thead class="bg-indigo-50/50 text-gray-600">
+                            <tr>
+                                <th class="p-2">ค่าย</th>
+                                <th class="p-2">ยอดขายจริง (Stripe)</th>
+                                <th class="p-2">ส่วนแบ่ง 85%</th>
+                                <th class="p-2">ค้างจ่ายจริง</th>
+                                <th class="p-2">สถานะ</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100">
+                            ${previewItems.map((it) => `
+                                <tr>
+                                    <td class="p-2">
+                                        <div class="font-bold text-gray-900">${escapeHtml(it.studioName)}</div>
+                                        <div class="text-[10px] text-gray-500">${escapeHtml(it.developerEmail)}</div>
+                                    </td>
+                                    <td class="p-2 font-mono">฿${Number(it.grossStripeBaht || 0).toFixed(2)} (${Number(it.purchaseCount || 0)})</td>
+                                    <td class="p-2 font-mono">฿${Number(it.netEarnedBaht || 0).toFixed(2)}</td>
+                                    <td class="p-2 font-mono font-bold text-emerald-700">฿${Number(it.owedBaht || 0).toFixed(2)}</td>
+                                    <td class="p-2">
+                                        ${previewBadge(it.eligibility)}
+                                        <div class="text-[10px] text-gray-500 mt-0.5">${escapeHtml(it.reason || '')}</div>
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>`}
+            </div>`
+        : '';
+
+    const armed = Boolean(window.__monthlyPayoutConfirmArmed);
+    card.innerHTML = `
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-xs font-black text-indigo-950">🗓️ โอนจ่ายผู้พัฒนาอัตโนมัติ (Stripe Connect · ทุกวันที่ 1 ของเดือน)</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">
+                        ${enabled ? 'เปิดทำงานอัตโนมัติ' : 'หยุดชั่วคราว'}
+                    </span>
+                </div>
+                <div class="text-[11px] text-indigo-900/80 mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                    <span>รอบถัดไป: <strong>${escapeHtml(d.nextPayoutDateLabel || '-')}</strong> (เวลาไทย)</span>
+                    <span>ขั้นต่ำต่อรอบ: <strong>฿${Number(d.minPayoutBaht || 10).toFixed(2)}</strong></span>
+                    <span>ยอดพร้อมใช้ Stripe: <strong class="text-emerald-700">${availText}</strong></span>
+                    <span>ยอดขาเข้า (รอเคลียร์): <strong>${pendText}</strong></span>
+                </div>
+                ${lastRunHtml}
+                ${balWarnHtml}
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" onclick="toggleMonthlyAutoPayout(${!enabled})" class="px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${enabled ? 'bg-white border border-indigo-200 text-indigo-800 hover:bg-indigo-100' : 'bg-emerald-600 text-white hover:bg-emerald-700'}">
+                    ${enabled ? 'หยุดชั่วคราว' : 'เปิดอัตโนมัติ'}
+                </button>
+                <button type="button" onclick="runMonthlyStripePayout(true)" class="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-100 cursor-pointer transition-colors">
+                    🔍 ดูยอดจ่ายจริง
+                </button>
+                <button type="button" onclick="handleMonthlyPayoutTriggerClick()" class="px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${armed ? 'bg-red-600 hover:bg-red-700 text-white' : 'bg-indigo-600 hover:bg-indigo-700 text-white'}">
+                    ${armed ? 'ยืนยันโอนจริงทันที?' : '⚡ โอนรอบนี้ทันที'}
+                </button>
+            </div>
+        </div>
+        ${previewHtml}
+    `;
+}
+
+window.toggleMonthlyAutoPayout = async function(nextEnabled) {
+    const userStr = localStorage.getItem('shenall_user');
+    const user = userStr ? JSON.parse(userStr) : null;
+    if (!user || !user.email) return;
+    try {
+        const res = await fetch(`${API_BASE_URL}/api/admin/payouts/monthly-schedule`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ adminEmail: user.email, autoMonthlyPayoutEnabled: Boolean(nextEnabled) }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'บันทึกไม่สำเร็จ');
+        showToast(nextEnabled ? 'เปิดโอนจ่ายอัตโนมัติทุกวันที่ 1 ของเดือนแล้ว' : 'หยุดโอนจ่ายอัตโนมัติชั่วคราวแล้ว');
+        loadMonthlyPayoutSchedule();
+    } catch (err) {
+        showToast('❌ ' + (err.message || 'บันทึกการตั้งค่าไม่สำเร็จ'));
+    }
+};
+
+window.handleMonthlyPayoutTriggerClick = function() {
+    if (!window.__monthlyPayoutConfirmArmed) {
+        window.__monthlyPayoutConfirmArmed = true;
+        renderMonthlyPayoutCard(window.__monthlyPayoutState, window.__monthlyPayoutPreview || null);
+        showToast('กดปุ่มสีแดงอีกครั้งเพื่อยืนยันการโอนจริงผ่าน Stripe');
+        setTimeout(() => {
+            if (window.__monthlyPayoutConfirmArmed) {
+                window.__monthlyPayoutConfirmArmed = false;
+                if (window.__monthlyPayoutState) {
+                    renderMonthlyPayoutCard(window.__monthlyPayoutState, window.__monthlyPayoutPreview || null);
+                }
+            }
+        }, 6000);
+        return;
+    }
+    window.__monthlyPayoutConfirmArmed = false;
+    window.runMonthlyStripePayout(false);
+};
+
+window.runMonthlyStripePayout = async function(dryRun) {
+    const userStr = localStorage.getItem('shenall_user');
+    const user = userStr ? JSON.parse(userStr) : null;
+    if (!user || !user.email) return;
+    try {
+        showToast(dryRun ? 'กำลังคำนวณยอดจริงจากรายการ Stripe...' : 'กำลังดำเนินการโอนจ่ายผ่าน Stripe...');
+        const res = await fetch(`${API_BASE_URL}/api/admin/payouts/monthly-run`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ adminEmail: user.email, dryRun: Boolean(dryRun) }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'ดำเนินการไม่สำเร็จ');
+        if (dryRun) {
+            window.__monthlyPayoutPreview = data;
+            renderMonthlyPayoutCard(window.__monthlyPayoutState || {}, data);
+            showToast(`คำนวณยอดจริงเสร็จสิ้น · พร้อมโอน ฿${Number(data.totalReadyBaht || 0).toFixed(2)}`);
+        } else {
+            window.__monthlyPayoutPreview = null;
+            showToast(`✅ โอนสำเร็จ ${Number(data.transferredCount || 0)} ค่าย (รวม ฿${Number(data.totalTransferred || 0).toFixed(2)})`);
+            if (typeof loadAdminPayoutHistory === 'function') await loadAdminPayoutHistory();
+            await loadMonthlyPayoutSchedule();
+        }
+    } catch (err) {
+        showToast('❌ ' + (err.message || 'ดำเนินการไม่สำเร็จ'));
+    }
+};
 
 window.runAIAgentChief = async function(target) {
     if (isStaticConsoleHost()) {
@@ -3819,14 +4017,23 @@ window.editApp = function(appId) {
 
     const devApkPreviewBox = document.getElementById('devApkPreviewBox');
     if (devApkPreviewBox && app.apkUrl) {
-        devApkPreviewBox.classList.add('border-blue-400', 'bg-blue-50');
-        devApkPreviewBox.classList.remove('border-gray-300', 'border-dashed');
+        const isLegacyMockApk = String(app.apkUrl).startsWith('/api/mock-files/');
+        devApkPreviewBox.classList.remove('border-gray-300', 'border-dashed', 'border-blue-400', 'bg-blue-50', 'border-red-400', 'bg-red-50');
+        devApkPreviewBox.classList.add(isLegacyMockApk ? 'border-red-400' : 'border-blue-400', isLegacyMockApk ? 'bg-red-50' : 'bg-blue-50');
         const devApkIcon = document.getElementById('devApkIcon');
-        if (devApkIcon) devApkIcon.innerText = '✅';
+        if (devApkIcon) devApkIcon.innerText = isLegacyMockApk ? '⚠️' : '✅';
         const devApkText = document.getElementById('devApkText');
-        if (devApkText) devApkText.innerText = `มีแอปพลิเคชันเดิมแล้ว (${app.size || '0 MB'})`;
+        if (devApkText) {
+            devApkText.innerText = isLegacyMockApk
+                ? `ไฟล์ APK เดิมอยู่ที่เก็บชั่วคราว (${app.size || '0 MB'})`
+                : `มีแอปพลิเคชันเดิมแล้ว (${app.size || '0 MB'})`;
+        }
         const devApkSubText = document.getElementById('devApkSubText');
-        if (devApkSubText) devApkSubText.innerText = `อัปโหลดไฟล์ใหม่หากต้องการแก้ไข APK`;
+        if (devApkSubText) {
+            devApkSubText.innerText = isLegacyMockApk
+                ? 'กรุณาอัปโหลดไฟล์ APK ใหม่เพื่อย้ายขึ้นพื้นที่ถาวร R2 (แก้ปัญหาโหลดไม่สำเร็จ 404)'
+                : 'อัปโหลดไฟล์ใหม่หากต้องการแก้ไข APK';
+        }
     }
 
     const submitBtn = document.getElementById('btnSubmitApp');

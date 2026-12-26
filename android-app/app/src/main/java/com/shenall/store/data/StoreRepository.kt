@@ -1057,7 +1057,12 @@ class StoreRepository(private val context: Context) {
             conn.connect()
 
             if (conn.responseCode !in 200..299) {
-                return Result.failure(IllegalStateException("ดาวน์โหลดไม่สำเร็จ (HTTP ${conn.responseCode})"))
+                val errMsg = if (conn.responseCode == 404) {
+                    "ไม่พบไฟล์ APK บนเซิร์ฟเวอร์ (HTTP 404) กรุณาให้ผู้พัฒนาอัปโหลดไฟล์แอปนี้ใหม่อีกครั้ง"
+                } else {
+                    "ดาวน์โหลดไม่สำเร็จ (HTTP ${conn.responseCode})"
+                }
+                return Result.failure(IllegalStateException(errMsg))
             }
 
             val totalBytes = conn.contentLengthLong

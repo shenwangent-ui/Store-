@@ -15,6 +15,7 @@ import {
   CreateMultipartUploadCommand,
   UploadPartCommand,
   CompleteMultipartUploadCommand,
+  HeadObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import AppInfoParser from 'app-info-parser';
@@ -1590,6 +1591,18 @@ async function startServer() {
     }
   );
 
+  const findR2PublicUrlIfExists = async (rawKey: string): Promise<string> => {
+    if (!s3 || !R2_PUBLIC_URL || !R2_BUCKET_NAME) return '';
+    const key = sanitizeAssetKey(rawKey);
+    if (!key) return '';
+    try {
+      await s3.send(new HeadObjectCommand({ Bucket: R2_BUCKET_NAME, Key: key }));
+      return `${R2_PUBLIC_URL}/${key}`;
+    } catch {
+      return '';
+    }
+  };
+
   app.get('/api/mock-files/:key', async (req: Request, res: Response) => {
     const key = sanitizeAssetKey(decodeURIComponent(req.params.key || ''));
     if (!key) {
@@ -1611,7 +1624,15 @@ async function startServer() {
       return;
     }
 
-    res.status(404).send('File not found');
+    const r2Url = await findR2PublicUrlIfExists(key);
+    if (r2Url) {
+      res.redirect(302, r2Url);
+      return;
+    }
+
+    res.status(404).json({
+      error: 'ไม่พบไฟล์ APK บนเซิร์ฟเวอร์ กรุณาให้ผู้พัฒนาอัปโหลดไฟล์ APK ใหม่ผ่านหน้า Console',
+    });
   });
 
   // --- Stripe Config & Helpers (Server-side only, zero external SDK required) ---
@@ -2517,6 +2538,25 @@ async function startServer() {
         res.status(404).json({ error: 'ไม่พบไฟล์ APK สำหรับดาวน์โหลด' });
         return;
       }
+      if (resolvedUrl.startsWith('/api/mock-files/')) {
+        const key = sanitizeAssetKey(decodeURIComponent(resolvedUrl.replace('/api/mock-files/', '')));
+        const localFile = key ? path.join(LOCAL_UPLOAD_DIR, key) : '';
+        if (!localFile || !fs.existsSync(localFile)) {
+          const persisted = key ? await loadFallbackAssetFromFirestore(key) : null;
+          if (!persisted) {
+            const r2Url = key ? await findR2PublicUrlIfExists(key) : '';
+            if (r2Url) {
+              res.json({ url: r2Url });
+              return;
+            }
+            res.status(404).json({
+              error: 'ไม่พบไฟล์ APK บนเซิร์ฟเวอร์ (สูญหายจากการรีสตาร์ทก่อนเชื่อม R2) กรุณาอัปโหลดไฟล์ APK ใหม่ในหน้า Console',
+              fileMissing: true,
+            });
+            return;
+          }
+        }
+      }
       res.json({ url: resolvedUrl });
     } catch (err) {
       console.error('GET /api/apps/:id/download-url error:', err);
@@ -2582,8 +2622,16 @@ async function startServer() {
             res.send(persisted.buffer);
             return;
           }
+          const r2Url = await findR2PublicUrlIfExists(key);
+          if (r2Url) {
+            res.redirect(302, r2Url);
+            return;
+          }
         }
-        res.status(404).json({ error: 'ไม่พบไฟล์ APK บนเซิร์ฟเวอร์' });
+        res.status(404).json({
+          error: 'ไม่พบไฟล์ APK บนเซิร์ฟเวอร์ (สูญหายจากการรีสตาร์ทก่อนเชื่อม R2) กรุณาอัปโหลดไฟล์ APK ใหม่ในหน้า Console',
+          fileMissing: true,
+        });
         return;
       }
 
@@ -4033,6 +4081,589 @@ async function startServer() {
       res.status(500).json({ error: (err as Error).message || 'โอนจ่ายผ่าน Stripe ไม่สำเร็จ' });
     }
   });
+
+  // --- Monthly Automatic Stripe Connect Payout Engine (1st of every month, Asia/Bangkok) ---
+  interface MonthlyPayoutScheduleConfig {
+    autoMonthlyPayoutEnabled: boolean;
+    payoutDayOfMonth: number;
+    developerShareRate: number;
+    minPayoutBaht: number;
+    lastRunMonth: string;
+    lastRunAt: string;
+    lastRunSummary: Record<string, unknown> | null;
+  }
+
+  let payoutScheduleConfig: MonthlyPayoutScheduleConfig = {
+    autoMonthlyPayoutEnabled: true,
+    payoutDayOfMonth: 1,
+    developerShareRate: 0.85,
+    minPayoutBaht: 10,
+    lastRunMonth: '',
+    lastRunAt: '',
+    lastRunSummary: null,
+  };
+  let isMonthlyPayoutRunning = false;
+
+  const getBangkokDateParts = (date: Date = new Date()) => {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Bangkok',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hour12: false,
+    });
+    const parts = formatter.formatToParts(date);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value || '';
+    const year = Number(get('year'));
+    const month = Number(get('month'));
+    const day = Number(get('day'));
+    const hour = Number(get('hour'));
+    const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+    const nextMonthYear = month === 12 ? year + 1 : year;
+    const nextMonth = month === 12 ? 1 : month + 1;
+    const nextPayoutDateLabel = day === 1
+      ? `1/${String(month).padStart(2, '0')}/${year}`
+      : `1/${String(nextMonth).padStart(2, '0')}/${nextMonthYear}`;
+    return { year, month, day, hour, monthKey, nextPayoutDateLabel };
+  };
+
+  const loadPayoutScheduleConfig = async () => {
+    if (!db) return;
+    try {
+      const snap = await db.collection('system').doc('payout_schedule').get();
+      if (snap.exists) {
+        const d = snap.data() as Partial<MonthlyPayoutScheduleConfig>;
+        payoutScheduleConfig = {
+          autoMonthlyPayoutEnabled:
+            typeof d.autoMonthlyPayoutEnabled === 'boolean' ? d.autoMonthlyPayoutEnabled : true,
+          payoutDayOfMonth: 1,
+          developerShareRate: 0.85,
+          minPayoutBaht:
+            typeof d.minPayoutBaht === 'number' && Number.isFinite(d.minPayoutBaht) && d.minPayoutBaht >= 1
+              ? Math.round(d.minPayoutBaht * 100) / 100
+              : 10,
+          lastRunMonth: typeof d.lastRunMonth === 'string' ? d.lastRunMonth : '',
+          lastRunAt: typeof d.lastRunAt === 'string' ? d.lastRunAt : '',
+          lastRunSummary: d.lastRunSummary && typeof d.lastRunSummary === 'object' ? d.lastRunSummary : null,
+        };
+      } else {
+        await db.collection('system').doc('payout_schedule').set({
+          ...payoutScheduleConfig,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      console.warn('Load payout_schedule warning:', (err as Error).message);
+    }
+  };
+
+  const savePayoutScheduleConfig = async (patch: Partial<MonthlyPayoutScheduleConfig>) => {
+    payoutScheduleConfig = { ...payoutScheduleConfig, ...patch };
+    if (db) {
+      await db.collection('system').doc('payout_schedule').set(
+        { ...payoutScheduleConfig, updatedAt: FieldValue.serverTimestamp() },
+        { merge: true }
+      );
+    }
+  };
+
+  const fetchStripeThbBalance = async (): Promise<{
+    availableBaht: number | null;
+    pendingBaht: number | null;
+    availableSatang: number | null;
+    error: string;
+  }> => {
+    if (!isStripeConfigured) {
+      return { availableBaht: null, pendingBaht: null, availableSatang: null, error: 'ยังไม่ได้ตั้งค่า STRIPE_SECRET_KEY' };
+    }
+    try {
+      const bal = await stripeApiRequest<{
+        available?: Array<{ amount?: number; currency?: string }>;
+        pending?: Array<{ amount?: number; currency?: string }>;
+      }>('/balance');
+      const availSatang = (bal.available || [])
+        .filter((x) => String(x.currency || '').toLowerCase() === 'thb')
+        .reduce((sum, x) => sum + Number(x.amount || 0), 0);
+      const pendSatang = (bal.pending || [])
+        .filter((x) => String(x.currency || '').toLowerCase() === 'thb')
+        .reduce((sum, x) => sum + Number(x.amount || 0), 0);
+      return {
+        availableBaht: Math.round(availSatang) / 100,
+        pendingBaht: Math.round(pendSatang) / 100,
+        availableSatang: Math.round(availSatang),
+        error: '',
+      };
+    } catch (err) {
+      const msg = (err as Error).message || '';
+      return {
+        availableBaht: null,
+        pendingBaht: null,
+        availableSatang: null,
+        error: msg.includes('permission') || msg.includes('restricted') || msg.includes('balance')
+          ? 'กรุณาเปิดสิทธิ์ Balance → อ่าน (Read) ในคีย์ SHENALL PAY บน Stripe เพื่อให้ระบบเช็กยอดพร้อมใช้ได้'
+          : (msg || 'ตรวจสอบยอดคงเหลือ Stripe ไม่สำเร็จ'),
+      };
+    }
+  };
+
+  const loadAllPurchasesList = async (): Promise<PurchaseRecord[]> => {
+    if (db) {
+      const snap = await db.collection('purchases').get();
+      const list: PurchaseRecord[] = [];
+      snap.forEach((doc) => {
+        list.push({ id: doc.id, ...(doc.data() as Omit<PurchaseRecord, 'id'>) });
+      });
+      return list;
+    }
+    return [...purchasesStore];
+  };
+
+  const loadAllPayoutsList = async (): Promise<Array<PayoutRecord & { payoutMonthKey?: string }>> => {
+    if (db) {
+      const snap = await db.collection('payouts').get();
+      const list: Array<PayoutRecord & { payoutMonthKey?: string }> = [];
+      snap.forEach((doc) => {
+        list.push({ id: doc.id, ...(doc.data() as Omit<PayoutRecord, 'id'> & { payoutMonthKey?: string }) });
+      });
+      return list;
+    }
+    return [...payoutsStore];
+  };
+
+  const loadAllDevelopersMap = async (): Promise<Map<string, DeveloperProfile>> => {
+    const map = new Map<string, DeveloperProfile>();
+    if (db) {
+      const snap = await db.collection('developers').get();
+      snap.forEach((doc) => {
+        const d = doc.data() as DeveloperProfile;
+        const email = String(d.email || doc.id || '').trim().toLowerCase();
+        if (email) map.set(email, { ...d, email });
+      });
+      return map;
+    }
+    for (const [k, d] of developersStore.entries()) {
+      const email = String(d.email || k).trim().toLowerCase();
+      if (email) map.set(email, { ...d, email });
+    }
+    return map;
+  };
+
+  const buildMonthlyStripePayoutPlan = async (monthKey: string) => {
+    const [allApps, allPurchases, allPayouts, devMap, balance] = await Promise.all([
+      getAllAppsList(),
+      loadAllPurchasesList(),
+      loadAllPayoutsList(),
+      loadAllDevelopersMap(),
+      fetchStripeThbBalance(),
+    ]);
+
+    const appById = new Map<string, StoreApp>();
+    const appByPkg = new Map<string, StoreApp>();
+    for (const app of allApps) {
+      if (app.id) appById.set(app.id, app);
+      if (app.package) appByPkg.set(app.package, app);
+    }
+
+    const earnedByDev = new Map<string, {
+      developerEmail: string;
+      studioName: string;
+      grossStripeBaht: number;
+      heldBaht: number;
+      purchaseCount: number;
+    }>();
+
+    for (const p of allPurchases) {
+      if (p.status !== 'paid') continue;
+      const isStripePurchase =
+        String(p.paymentMethod || '').toLowerCase().includes('stripe') ||
+        String(p.transactionId || '').startsWith('pi_');
+      if (!isStripePurchase) continue;
+
+      const matchedApp = appById.get(p.appId) || (p.packageName ? appByPkg.get(p.packageName) : undefined);
+      const devEmail = String(matchedApp?.developerEmail || '').trim().toLowerCase();
+      if (!devEmail) continue;
+
+      const studioName = matchedApp?.developer || p.developer || devEmail;
+      const gross = Math.max(0, Number(p.amount || 0));
+      const isHeld = Boolean(
+        matchedApp &&
+        (matchedApp.revenueHold ||
+          matchedApp.penaltyLevel === 'P3_REVENUE_HOLD' ||
+          matchedApp.penaltyLevel === 'P4_BAN_DEV')
+      );
+
+      const entry = earnedByDev.get(devEmail) || {
+        developerEmail: devEmail,
+        studioName,
+        grossStripeBaht: 0,
+        heldBaht: 0,
+        purchaseCount: 0,
+      };
+      entry.grossStripeBaht += gross;
+      if (isHeld) entry.heldBaht += gross;
+      entry.purchaseCount += 1;
+      earnedByDev.set(devEmail, entry);
+    }
+
+    const paidStripeByDev = new Map<string, number>();
+    const paidThisMonthByDev = new Set<string>();
+    for (const pay of allPayouts) {
+      if (pay.status !== 'paid' || pay.payoutMethod !== 'stripe') continue;
+      const devEmail = String(pay.developerEmail || '').trim().toLowerCase();
+      if (!devEmail) continue;
+      paidStripeByDev.set(devEmail, (paidStripeByDev.get(devEmail) || 0) + Math.max(0, Number(pay.amount || 0)));
+      if (
+        pay.payoutMonthKey === monthKey ||
+        String(pay.note || '').includes(`ประจำเดือน ${monthKey}`)
+      ) {
+        paidThisMonthByDev.add(devEmail);
+      }
+    }
+
+    const shareRate = payoutScheduleConfig.developerShareRate;
+    const minPayout = payoutScheduleConfig.minPayoutBaht;
+    const items: Array<{
+      developerEmail: string;
+      studioName: string;
+      stripeAccountId: string;
+      stripeReady: boolean;
+      purchaseCount: number;
+      grossStripeBaht: number;
+      netEarnedBaht: number;
+      alreadyPaidBaht: number;
+      owedBaht: number;
+      heldBaht: number;
+      paidThisMonth: boolean;
+      eligibility: 'ready' | 'already_paid_this_month' | 'not_connected' | 'below_minimum' | 'held_only' | 'no_balance';
+      reason: string;
+    }> = [];
+
+    for (const entry of earnedByDev.values()) {
+      const eligibleGross = Math.max(0, entry.grossStripeBaht - entry.heldBaht);
+      const netEarnedBaht = Math.round(eligibleGross * shareRate * 100) / 100;
+      const alreadyPaidBaht = Math.round((paidStripeByDev.get(entry.developerEmail) || 0) * 100) / 100;
+      const owedBaht = Math.max(0, Math.round((netEarnedBaht - alreadyPaidBaht) * 100) / 100);
+      const devProfile = devMap.get(entry.developerEmail);
+      const stripeAccountId = String(devProfile?.stripeAccountId || '').trim();
+      const stripeReady = Boolean(stripeAccountId && devProfile?.stripePayoutsEnabled);
+      const paidThisMonth = paidThisMonthByDev.has(entry.developerEmail);
+
+      let eligibility: typeof items[number]['eligibility'] = 'ready';
+      let reason = 'พร้อมโอนผ่าน Stripe Connect';
+      if (owedBaht <= 0 && entry.heldBaht > 0) {
+        eligibility = 'held_only';
+        reason = 'ยอดถูกระงับจากการผิดกฎสโตร์';
+      } else if (owedBaht <= 0) {
+        eligibility = 'no_balance';
+        reason = 'ไม่มียอดค้างจ่ายจากรายการ Stripe';
+      } else if (paidThisMonth) {
+        eligibility = 'already_paid_this_month';
+        reason = `โอนรอบเดือน ${monthKey} ไปแล้ว`;
+      } else if (!stripeAccountId || !stripeReady) {
+        eligibility = 'not_connected';
+        reason = stripeAccountId ? 'บัญชียังยืนยันตัวตน Stripe ไม่เสร็จ' : 'ยังไม่ได้เชื่อมบัญชี Stripe';
+      } else if (owedBaht < minPayout) {
+        eligibility = 'below_minimum';
+        reason = `ยอดค้างต่ำกว่าขั้นต่ำ ฿${minPayout.toFixed(2)} (สะสมไปเดือนหน้า)`;
+      }
+
+      items.push({
+        developerEmail: entry.developerEmail,
+        studioName: entry.studioName,
+        stripeAccountId,
+        stripeReady,
+        purchaseCount: entry.purchaseCount,
+        grossStripeBaht: Math.round(entry.grossStripeBaht * 100) / 100,
+        netEarnedBaht,
+        alreadyPaidBaht,
+        owedBaht,
+        heldBaht: Math.round(entry.heldBaht * 100) / 100,
+        paidThisMonth,
+        eligibility,
+        reason,
+      });
+    }
+
+    items.sort((a, b) => b.owedBaht - a.owedBaht);
+    return { monthKey, balance, items, shareRate, minPayoutBaht: minPayout };
+  };
+
+  const executeMonthlyStripePayouts = async (options: {
+    monthKey?: string;
+    triggeredBy: string;
+    dryRun: boolean;
+  }) => {
+    const bkk = getBangkokDateParts();
+    const monthKey = options.monthKey || bkk.monthKey;
+    if (!options.dryRun && isMonthlyPayoutRunning) {
+      return {
+        ok: false,
+        busy: true,
+        error: 'กำลังประมวลผลรอบโอนอัตโนมัติอยู่ กรุณารอสักครู่',
+      };
+    }
+
+    if (!options.dryRun) isMonthlyPayoutRunning = true;
+    try {
+      const plan = await buildMonthlyStripePayoutPlan(monthKey);
+      if (options.dryRun) {
+        return {
+          ok: true,
+          dryRun: true,
+          monthKey,
+          balance: plan.balance,
+          minPayoutBaht: plan.minPayoutBaht,
+          shareRate: plan.shareRate,
+          items: plan.items,
+          totalReadyBaht: Math.round(
+            plan.items.filter((i) => i.eligibility === 'ready').reduce((s, i) => s + i.owedBaht, 0) * 100
+          ) / 100,
+        };
+      }
+
+      if (!isStripeConfigured) {
+        return { ok: false, error: 'ยังไม่ได้ตั้งค่า STRIPE_SECRET_KEY บนเซิร์ฟเวอร์' };
+      }
+
+      let remainingSatang = plan.balance.availableSatang;
+      const results: Array<{
+        developerEmail: string;
+        studioName: string;
+        amount: number;
+        status: 'transferred' | 'waiting_balance' | 'skipped' | 'failed';
+        transferId?: string;
+        reason: string;
+      }> = [];
+      let totalTransferred = 0;
+      let transferredCount = 0;
+      let waitingBalanceCount = 0;
+      let skippedCount = 0;
+      let failedCount = 0;
+
+      for (const item of plan.items) {
+        if (item.eligibility !== 'ready') {
+          skippedCount += 1;
+          results.push({
+            developerEmail: item.developerEmail,
+            studioName: item.studioName,
+            amount: item.owedBaht,
+            status: 'skipped',
+            reason: item.reason,
+          });
+          continue;
+        }
+
+        const amountSatang = Math.round(item.owedBaht * 100);
+        if (remainingSatang !== null && remainingSatang < amountSatang) {
+          waitingBalanceCount += 1;
+          results.push({
+            developerEmail: item.developerEmail,
+            studioName: item.studioName,
+            amount: item.owedBaht,
+            status: 'waiting_balance',
+            reason: `ยอดพร้อมใช้ใน Stripe ไม่พอ (เหลือ ฿${(remainingSatang / 100).toFixed(2)}) ระบบจะลองใหม่อัตโนมัติ`,
+          });
+          continue;
+        }
+
+        try {
+          // Verify live account capability before transferring
+          const acct = await stripeApiRequest<{
+            id: string;
+            payouts_enabled?: boolean;
+            capabilities?: { transfers?: string };
+          }>(`/accounts/${encodeURIComponent(item.stripeAccountId)}`);
+          if (!acct.payouts_enabled && acct.capabilities?.transfers !== 'active') {
+            skippedCount += 1;
+            results.push({
+              developerEmail: item.developerEmail,
+              studioName: item.studioName,
+              amount: item.owedBaht,
+              status: 'skipped',
+              reason: 'บัญชี Stripe ของผู้พัฒนายังไม่พร้อมรับโอน',
+            });
+            continue;
+          }
+
+          const transfer = await stripeApiRequest<{ id: string }>('/transfers', {
+            method: 'POST',
+            idempotencyKey: `shenall_monthly_${monthKey}_${item.developerEmail}_${amountSatang}`,
+            form: {
+              amount: amountSatang,
+              currency: 'thb',
+              destination: item.stripeAccountId,
+              description: `[${STRIPE_PROJECT_ID}] Monthly payout ${monthKey} to ${item.studioName}`,
+              'metadata[project]': STRIPE_PROJECT_ID,
+              'metadata[payoutMonthKey]': monthKey,
+              'metadata[developerEmail]': item.developerEmail,
+              'metadata[studioName]': item.studioName.slice(0, 100),
+              'metadata[triggeredBy]': options.triggeredBy,
+            },
+          });
+
+          const payoutPayload: Omit<PayoutRecord, 'id'> & { payoutMonthKey: string } = {
+            developerEmail: item.developerEmail,
+            studioName: item.studioName,
+            amount: item.owedBaht,
+            payoutMethod: 'stripe',
+            payoutBankName: 'Stripe Connect',
+            payoutAccountNumber: item.stripeAccountId,
+            payoutAccountName: item.studioName,
+            stripeTransferId: transfer.id,
+            stripeAccountId: item.stripeAccountId,
+            payoutMonthKey: monthKey,
+            status: 'paid',
+            slipUrl: '',
+            note: `โอนอัตโนมัติประจำเดือน ${monthKey} (ส่วนแบ่ง 85% จากยอดชำระ Stripe · ${transfer.id})`,
+            paidBy: options.triggeredBy,
+            paidAt: new Date().toISOString(),
+          };
+
+          if (db) {
+            await db.collection('payouts').add({
+              ...payoutPayload,
+              createdAt: FieldValue.serverTimestamp(),
+            });
+          } else {
+            payoutsStore.unshift({ id: `pay-${Date.now()}-${transferredCount}`, ...payoutPayload });
+          }
+
+          if (remainingSatang !== null) remainingSatang -= amountSatang;
+          transferredCount += 1;
+          totalTransferred = Math.round((totalTransferred + item.owedBaht) * 100) / 100;
+          results.push({
+            developerEmail: item.developerEmail,
+            studioName: item.studioName,
+            amount: item.owedBaht,
+            status: 'transferred',
+            transferId: transfer.id,
+            reason: `โอนสำเร็จ (${transfer.id})`,
+          });
+        } catch (err) {
+          failedCount += 1;
+          results.push({
+            developerEmail: item.developerEmail,
+            studioName: item.studioName,
+            amount: item.owedBaht,
+            status: 'failed',
+            reason: (err as Error).message || 'โอนไม่สำเร็จ',
+          });
+        }
+      }
+
+      const summary = {
+        monthKey,
+        triggeredBy: options.triggeredBy,
+        executedAt: new Date().toISOString(),
+        transferredCount,
+        totalTransferred,
+        waitingBalanceCount,
+        skippedCount,
+        failedCount,
+        results,
+      };
+
+      const shouldMarkComplete = waitingBalanceCount === 0 && failedCount === 0;
+      await savePayoutScheduleConfig({
+        lastRunMonth: shouldMarkComplete ? monthKey : payoutScheduleConfig.lastRunMonth,
+        lastRunAt: summary.executedAt,
+        lastRunSummary: summary,
+      });
+
+      if (db) {
+        await db.collection('system').doc(`monthly_payout_run_${monthKey}`).set({
+          ...summary,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      return { ok: true, dryRun: false, ...summary };
+    } finally {
+      if (!options.dryRun) isMonthlyPayoutRunning = false;
+    }
+  };
+
+  app.get('/api/admin/payouts/monthly-schedule', async (req: Request, res: Response) => {
+    const adminEmail = String(req.query.adminEmail || '').trim().toLowerCase();
+    if (!isAdminEmail(adminEmail)) {
+      res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้นที่ดูตั้งค่าโอนอัตโนมัติได้' });
+      return;
+    }
+    const bkk = getBangkokDateParts();
+    const balance = await fetchStripeThbBalance();
+    res.json({
+      ...payoutScheduleConfig,
+      stripeConfigured: isStripeConfigured,
+      stripeMode,
+      currentMonthKey: bkk.monthKey,
+      currentBangkokDay: bkk.day,
+      nextPayoutDateLabel: bkk.nextPayoutDateLabel,
+      balance,
+    });
+  });
+
+  app.post('/api/admin/payouts/monthly-schedule', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      adminEmail?: string;
+      autoMonthlyPayoutEnabled?: boolean;
+      minPayoutBaht?: number;
+    };
+    if (!isAdminEmail(body.adminEmail)) {
+      res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้นที่แก้ไขตั้งค่าโอนอัตโนมัติได้' });
+      return;
+    }
+    const patch: Partial<MonthlyPayoutScheduleConfig> = {};
+    if (typeof body.autoMonthlyPayoutEnabled === 'boolean') {
+      patch.autoMonthlyPayoutEnabled = body.autoMonthlyPayoutEnabled;
+    }
+    if (typeof body.minPayoutBaht === 'number' && Number.isFinite(body.minPayoutBaht) && body.minPayoutBaht >= 1) {
+      patch.minPayoutBaht = Math.round(body.minPayoutBaht * 100) / 100;
+    }
+    await savePayoutScheduleConfig(patch);
+    res.json({ success: true, ...payoutScheduleConfig });
+  });
+
+  app.post('/api/admin/payouts/monthly-run', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as { adminEmail?: string; dryRun?: boolean };
+    if (!isAdminEmail(body.adminEmail)) {
+      res.status(403).json({ error: 'เฉพาะแอดมินเท่านั้นที่สั่งรันโอนอัตโนมัติได้' });
+      return;
+    }
+    const dryRun = body.dryRun !== false;
+    const outcome = await executeMonthlyStripePayouts({
+      triggeredBy: String(body.adminEmail || '').trim().toLowerCase(),
+      dryRun,
+    });
+    if (!outcome.ok) {
+      res.status((outcome as { busy?: boolean }).busy ? 409 : 400).json(outcome);
+      return;
+    }
+    res.json(outcome);
+  });
+
+  const checkAndRunMonthlyAutoPayout = async () => {
+    if (!isStripeConfigured || !payoutScheduleConfig.autoMonthlyPayoutEnabled) return;
+    const bkk = getBangkokDateParts();
+    if (bkk.day !== payoutScheduleConfig.payoutDayOfMonth) return;
+    if (payoutScheduleConfig.lastRunMonth === bkk.monthKey) return;
+    console.log(`⏰ Monthly Stripe auto-payout check for ${bkk.monthKey} (Asia/Bangkok day ${bkk.day})...`);
+    try {
+      const outcome = await executeMonthlyStripePayouts({
+        monthKey: bkk.monthKey,
+        triggeredBy: 'auto_scheduler_day1',
+        dryRun: false,
+      });
+      if (outcome.ok && !outcome.dryRun) {
+        const s = outcome as { transferredCount?: number; totalTransferred?: number; waitingBalanceCount?: number };
+        console.log(
+          `✅ Monthly payout ${bkk.monthKey}: transferred ${s.transferredCount || 0} studio(s) (฿${s.totalTransferred || 0}), waiting balance: ${s.waitingBalanceCount || 0}`
+        );
+      }
+    } catch (err) {
+      console.error('Monthly auto-payout scheduler error:', err);
+    }
+  };
 
   app.get('/api/payouts', async (req: Request, res: Response) => {
     const emailFilter = String(req.query.email || '').trim().toLowerCase();
@@ -5575,6 +6206,7 @@ async function startServer() {
   await loadAIManagerConfig();
   await loadAllAIAgentStates();
   await loadPaymentSettings();
+  await loadPayoutScheduleConfig();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Shenall Store server running on http://0.0.0.0:${PORT}`);
@@ -5589,6 +6221,13 @@ async function startServer() {
           console.warn('Startup AI Manager sweep warning:', (err as Error).message);
         });
     }
+    // Check monthly Stripe auto-payout (1st of month, Asia/Bangkok) on startup + every hour
+    setTimeout(() => {
+      checkAndRunMonthlyAutoPayout().catch(() => {});
+    }, 30 * 1000);
+    setInterval(() => {
+      checkAndRunMonthlyAutoPayout().catch(() => {});
+    }, 60 * 60 * 1000);
   });
 }
 
