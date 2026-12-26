@@ -4273,12 +4273,19 @@ async function startServer() {
       purchaseCount: number;
     }>();
 
+    const directEarnedByDev = new Map<string, {
+      developerEmail: string;
+      studioName: string;
+      grossDirectBaht: number;
+      heldBaht: number;
+      purchaseCount: number;
+    }>();
+
     for (const p of allPurchases) {
       if (p.status !== 'paid') continue;
       const isStripePurchase =
         String(p.paymentMethod || '').toLowerCase().includes('stripe') ||
         String(p.transactionId || '').startsWith('pi_');
-      if (!isStripePurchase) continue;
 
       const matchedApp = appById.get(p.appId) || (p.packageName ? appByPkg.get(p.packageName) : undefined);
       const devEmail = String(matchedApp?.developerEmail || '').trim().toLowerCase();
@@ -4293,31 +4300,50 @@ async function startServer() {
           matchedApp.penaltyLevel === 'P4_BAN_DEV')
       );
 
-      const entry = earnedByDev.get(devEmail) || {
-        developerEmail: devEmail,
-        studioName,
-        grossStripeBaht: 0,
-        heldBaht: 0,
-        purchaseCount: 0,
-      };
-      entry.grossStripeBaht += gross;
-      if (isHeld) entry.heldBaht += gross;
-      entry.purchaseCount += 1;
-      earnedByDev.set(devEmail, entry);
+      if (isStripePurchase) {
+        const entry = earnedByDev.get(devEmail) || {
+          developerEmail: devEmail,
+          studioName,
+          grossStripeBaht: 0,
+          heldBaht: 0,
+          purchaseCount: 0,
+        };
+        entry.grossStripeBaht += gross;
+        if (isHeld) entry.heldBaht += gross;
+        entry.purchaseCount += 1;
+        earnedByDev.set(devEmail, entry);
+      } else {
+        const dEntry = directEarnedByDev.get(devEmail) || {
+          developerEmail: devEmail,
+          studioName,
+          grossDirectBaht: 0,
+          heldBaht: 0,
+          purchaseCount: 0,
+        };
+        dEntry.grossDirectBaht += gross;
+        if (isHeld) dEntry.heldBaht += gross;
+        dEntry.purchaseCount += 1;
+        directEarnedByDev.set(devEmail, dEntry);
+      }
     }
 
     const paidStripeByDev = new Map<string, number>();
+    const paidDirectByDev = new Map<string, number>();
     const paidThisMonthByDev = new Set<string>();
     for (const pay of allPayouts) {
-      if (pay.status !== 'paid' || pay.payoutMethod !== 'stripe') continue;
+      if (pay.status !== 'paid') continue;
       const devEmail = String(pay.developerEmail || '').trim().toLowerCase();
       if (!devEmail) continue;
-      paidStripeByDev.set(devEmail, (paidStripeByDev.get(devEmail) || 0) + Math.max(0, Number(pay.amount || 0)));
-      if (
-        pay.payoutMonthKey === monthKey ||
-        String(pay.note || '').includes(`ประจำเดือน ${monthKey}`)
-      ) {
-        paidThisMonthByDev.add(devEmail);
+      if (pay.payoutMethod === 'stripe') {
+        paidStripeByDev.set(devEmail, (paidStripeByDev.get(devEmail) || 0) + Math.max(0, Number(pay.amount || 0)));
+        if (
+          pay.payoutMonthKey === monthKey ||
+          String(pay.note || '').includes(`ประจำเดือน ${monthKey}`)
+        ) {
+          paidThisMonthByDev.add(devEmail);
+        }
+      } else {
+        paidDirectByDev.set(devEmail, (paidDirectByDev.get(devEmail) || 0) + Math.max(0, Number(pay.amount || 0)));
       }
     }
 
@@ -4386,7 +4412,42 @@ async function startServer() {
     }
 
     items.sort((a, b) => b.owedBaht - a.owedBaht);
-    return { monthKey, balance, items, shareRate, minPayoutBaht: minPayout };
+
+    // Exact satang-level ledger for < ฿10 purchases collected directly in Admin PromptPay account
+    const directItems: Array<{
+      developerEmail: string;
+      studioName: string;
+      purchaseCount: number;
+      grossDirectBaht: number;
+      storeFeeBaht: number;
+      netEarnedBaht: number;
+      alreadyPaidBaht: number;
+      owedBaht: number;
+      readyToPayout: boolean;
+      heldBaht: number;
+    }> = [];
+    for (const dEntry of directEarnedByDev.values()) {
+      const eligibleGross = Math.max(0, dEntry.grossDirectBaht - dEntry.heldBaht);
+      const netEarnedBaht = Math.round(eligibleGross * shareRate * 100) / 100;
+      const storeFeeBaht = Math.round((eligibleGross - netEarnedBaht) * 100) / 100;
+      const alreadyPaidBaht = Math.round((paidDirectByDev.get(dEntry.developerEmail) || 0) * 100) / 100;
+      const owedBaht = Math.max(0, Math.round((netEarnedBaht - alreadyPaidBaht) * 100) / 100);
+      directItems.push({
+        developerEmail: dEntry.developerEmail,
+        studioName: dEntry.studioName,
+        purchaseCount: dEntry.purchaseCount,
+        grossDirectBaht: Math.round(dEntry.grossDirectBaht * 100) / 100,
+        storeFeeBaht,
+        netEarnedBaht,
+        alreadyPaidBaht,
+        owedBaht,
+        readyToPayout: owedBaht >= minPayout,
+        heldBaht: Math.round(dEntry.heldBaht * 100) / 100,
+      });
+    }
+    directItems.sort((a, b) => b.owedBaht - a.owedBaht);
+
+    return { monthKey, balance, items, directItems, shareRate, minPayoutBaht: minPayout };
   };
 
   const executeMonthlyStripePayouts = async (options: {
@@ -4416,8 +4477,13 @@ async function startServer() {
           minPayoutBaht: plan.minPayoutBaht,
           shareRate: plan.shareRate,
           items: plan.items,
+          directItems: plan.directItems,
+          directRecipientName: PROMPTPAY_RECIPIENT_NAME,
           totalReadyBaht: Math.round(
             plan.items.filter((i) => i.eligibility === 'ready').reduce((s, i) => s + i.owedBaht, 0) * 100
+          ) / 100,
+          totalDirectOwedBaht: Math.round(
+            plan.directItems.reduce((s, i) => s + i.owedBaht, 0) * 100
           ) / 100,
         };
       }

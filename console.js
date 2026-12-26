@@ -3375,7 +3375,51 @@ function renderMonthlyPayoutCard(d, preview) {
                             `).join('')}
                         </tbody>
                     </table>`}
-            </div>`
+            </div>
+            ${Array.isArray(preview.directItems) && preview.directItems.length > 0
+                ? `<div class="mt-3 bg-white rounded-xl border border-sky-200 overflow-x-auto">
+                        <div class="px-3 py-2 border-b border-sky-100 bg-sky-50/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span class="font-bold text-sky-950">กระเป๋าพร้อมเพย์ผู้ดูแล (ยอดต่ำกว่า ฿10 · เข้าบัญชี ${escapeHtml(preview.directRecipientName || 'นายวรากร ไฮ้สุวรรณ์')})</span>
+                            <span class="font-bold text-sky-800">ค้างจ่ายสะสมรวม ฿${Number(preview.totalDirectOwedBaht || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                        </div>
+                        <table class="w-full text-left text-[11px]">
+                            <thead class="bg-sky-50/40 text-gray-600">
+                                <tr>
+                                    <th class="p-2">ค่าย</th>
+                                    <th class="p-2">ยอดขายจริง</th>
+                                    <th class="p-2">ส่วนแบ่ง 85% / สโตร์ 15%</th>
+                                    <th class="p-2">ค้างจ่ายสะสม</th>
+                                    <th class="p-2">จัดการ</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100">
+                                ${preview.directItems.map((it, idx) => `
+                                    <tr>
+                                        <td class="p-2">
+                                            <div class="font-bold text-gray-900">${escapeHtml(it.studioName)}</div>
+                                            <div class="text-[10px] text-gray-500">${escapeHtml(it.developerEmail)}</div>
+                                        </td>
+                                        <td class="p-2 font-mono">฿${Number(it.grossDirectBaht || 0).toFixed(2)} (${Number(it.purchaseCount || 0)})</td>
+                                        <td class="p-2 font-mono text-[10px]">
+                                            <span class="text-emerald-700 font-bold">฿${Number(it.netEarnedBaht || 0).toFixed(2)}</span> / <span class="text-gray-500">฿${Number(it.storeFeeBaht || 0).toFixed(2)}</span>
+                                        </td>
+                                        <td class="p-2 font-mono font-bold text-sky-800">฿${Number(it.owedBaht || 0).toFixed(2)}</td>
+                                        <td class="p-2">
+                                            ${it.owedBaht > 0
+                                                ? (it.readyToPayout
+                                                    ? `<button type="button" onclick="openDirectPayoutModalByIndex(${idx})" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-bold cursor-pointer">โอน &amp; แนบสลิป</button>`
+                                                    : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">สะสมรอครบ ฿${Number(preview.minPayoutBaht || 10).toFixed(0)}</span>`)
+                                                : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700">เคลียร์แล้ว</span>'}
+                                        </td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                        <div class="px-3 py-1.5 text-[10px] text-sky-800/80 bg-sky-50/40 border-t border-sky-100">
+                            คำนวณจากยอดคำสั่งซื้อจริงที่ตรวจสลิปผ่านแล้วเท่านั้น — ไม่ต้องโอนทีละ ฿0.85 ให้ระบบสะสมจนครบขั้นต่ำ ฿${Number(preview.minPayoutBaht || 10).toFixed(0)} แล้วโอนรวมก้อนเดียวจากบัญชี ${escapeHtml(preview.directRecipientName || 'นายวรากร ไฮ้สุวรรณ์')}
+                        </div>
+                   </div>`
+                : ''}`
         : '';
 
     const armed = Boolean(window.__monthlyPayoutConfirmArmed);
@@ -3649,6 +3693,54 @@ window.openAdminPayoutModalByIndex = function(idx) {
     }
 };
 
+window.openDirectPayoutModalByIndex = function(idx) {
+    const preview = window.__monthlyPayoutPreview;
+    const it = preview && Array.isArray(preview.directItems) ? preview.directItems[idx] : null;
+    if (!it) return;
+    const emailKey = String(it.developerEmail || '').trim().toLowerCase();
+    const devPayout = (window.adminDevPayoutMap && window.adminDevPayoutMap[emailKey]) || {};
+    const bankTitle = devPayout.payoutMethod === 'bank' ? (devPayout.payoutBankName || 'บัญชีธนาคาร') : 'PromptPay (พร้อมเพย์)';
+    const accNo = devPayout.payoutAccountNumber || '';
+    const accHolder = devPayout.payoutAccountName || it.studioName || '-';
+    const recipientName = (preview && preview.directRecipientName) || 'นายวรากร ไฮ้สุวรรณ์';
+
+    window.__pendingAdminPayoutTarget = {
+        developerEmail: emailKey,
+        studioName: it.studioName || emailKey,
+        payoutMethod: devPayout.payoutMethod === 'bank' ? 'bank' : 'promptpay',
+        payoutBankName: bankTitle,
+        payoutAccountNumber: accNo,
+        payoutAccountName: accHolder,
+    };
+
+    document.getElementById('adminPayoutStudioName').innerText = it.studioName || '-';
+    document.getElementById('adminPayoutEmail').innerText = emailKey || '-';
+    document.getElementById('adminPayoutBankInfo').innerText = bankTitle;
+    document.getElementById('adminPayoutAccNo').innerText = accNo || 'ยังไม่ระบุ';
+    document.getElementById('adminPayoutAccHolder').innerText = `ชื่อบัญชี: ${accHolder}`;
+    document.getElementById('adminPayoutAmount').value = Number(it.owedBaht || 0).toFixed(2);
+    document.getElementById('adminPayoutNote').value = `จ่ายยอดสะสมจากกระเป๋าพร้อมเพย์ผู้ดูแล (< ฿10)`;
+    const slipInput = document.getElementById('adminPayoutSlipInput');
+    if (slipInput) slipInput.value = '';
+
+    const sBadge = document.getElementById('adminPayoutStripeBadge');
+    const sDesc = document.getElementById('adminPayoutStripeDesc');
+    const sBtn = document.getElementById('adminPayoutStripeBtn');
+    if (sBadge && sDesc && sBtn) {
+        sBadge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 font-bold';
+        sBadge.innerText = 'โอนจากบัญชีผู้ดูแล';
+        sDesc.innerText = `ยอดนี้เก็บอยู่ในบัญชี ${recipientName} กรุณาโอนผ่านแอปธนาคารและแนบสลิปด้านล่าง`;
+        sBtn.classList.add('hidden');
+        sBtn.disabled = true;
+    }
+
+    const modal = document.getElementById('adminPayoutModal');
+    if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    }
+};
+
 window.copyTextWithToast = function(text, msg) {
     if (!text) return;
     navigator.clipboard?.writeText(text).then(() => showToast(msg || 'คัดลอกแล้ว')).catch(() => {});
@@ -3758,6 +3850,9 @@ window.submitAdminPayoutConfirmation = async function() {
         showToast(`✅ บันทึกโอนเงิน ฿${amount.toLocaleString()} ให้ ${target.studioName} แล้ว`);
         closeAdminPayoutModal();
         loadAdminDashboard();
+        if (window.__monthlyPayoutPreview && typeof window.runMonthlyStripePayout === 'function') {
+            window.runMonthlyStripePayout(true);
+        }
     } catch (err) {
         showToast('❌ ' + (err && err.message ? err.message : 'เกิดข้อผิดพลาดในการบันทึก'));
     } finally {
